@@ -176,6 +176,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 24. **普通 PDF 高亮框过大 / 连带下方 Listing（已修复 2026-12-02）**：旧根因是 `get_text("blocks")` 的块级外包矩形，且同一个 block 被拆成多个 chunk 时共享整块 bbox。现在 `app/ingest.py` 在块被 `split_long_text` 拆分时，用 `get_text("dict")` 的 lines 级矩形按文本区间归并；Docling 通道对拆分 item 用 `parsers/lineboxes.py` 的空白无关文本对齐取行级矩形，对不上时回退 item bbox。真实样本 `Chen2026-MetamoDecode.pdf` 第 2 页右栏的 PyMuPDF 拆分块已不再共享整段矩形。若再次出现，先检查 block/item 文本与 dict 行文本是否一致，并跑 `test_a_long_block_split_into_chunks_gets_line_level_bboxes` / `test_text_bbox_aligns_across_line_reflow_and_whitespace`。
 25. **聊天返回「未配置模型」**：后端没有真实 `OPENAI_API_KEY`，且 `OPENAI_BASE_URL` 为空或仍是默认 OpenAI 地址（近似的默认写法与 `local` / `ollama` 等占位 Key 也不算配置）。这是刻意的隐私保护：不再用占位 Key 把本地资料发到云端。配置 `backend/.env`，或在「API 设置」里填 Base URL / Key；本地无 Key 网关只需填非默认 Base URL。框选提问可用 `OPENAI_VISION_MODEL` 单独指定视觉模型（仅在使用后端端点时生效）。
 26. **向量检索没有生效**：`EMBEDDING_MODEL` 已设置但 `GET /api/status` 的 `embedding.reason` 说明端点不可用；需要真实 Key，或把 `EMBEDDING_BASE_URL`（或 `OPENAI_BASE_URL`）指向非默认 OpenAI 的兼容网关。此时资料保持 `index_state=fts`，全文检索仍可用，不会静默把资料发到云端。
+27. **OCR 引用高亮仍然是一大块**：确认文件名含 `.ocr.pdf`（扫描 OCR 产物），并检查 `OCR_CHUNK_MAX_CHARS`（默认 120）。改完要在资料库重新解析该资料，旧 chunk 不会自动变小；普通 PDF 仍是 450 字。
 
 ## 不要在没有迁移方案时动的东西
 

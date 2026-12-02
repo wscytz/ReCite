@@ -13,7 +13,7 @@ from typing import Any
 import fitz
 
 from . import annotations
-from .parsers.chunking import MAX_CHUNK_CHARS, Unit, build_chunks, clean_text, normalize_bbox, split_long_text
+from .parsers.chunking import Unit, build_chunks, chunk_max_chars, clean_text, normalize_bbox, split_long_text
 from .parsers.chunking import PageResult
 from .parsers.lineboxes import bbox_key, line_groups, line_span_bbox
 
@@ -45,6 +45,7 @@ def iter_pages(
 ) -> Iterator[PageResult]:
     """Yield one PageResult per page that carries text, in page order."""
 
+    max_chars = chunk_max_chars(doc_name)
     for page_index in range(max(1, start_page) - 1, document.page_count):
         page_number = page_index + 1
         page = document.load_page(page_index)
@@ -75,7 +76,7 @@ def iter_pages(
 
             lines = lines_by_block.get(bbox_key((x0, y0, x1, y1)))
             cursor = 0
-            for piece in split_long_text(text, MAX_CHUNK_CHARS):
+            for piece in split_long_text(text, max_chars):
                 if not piece:
                     continue
                 locator = bbox
@@ -94,7 +95,14 @@ def iter_pages(
             yield PageResult(
                 page=page_number,
                 total_pages=document.page_count,
-                chunks=build_chunks(units, doc_id=doc_id, doc_name=doc_name, page=page_number, locate=_locator(page_number)),
+                chunks=build_chunks(
+                    units,
+                    doc_id=doc_id,
+                    doc_name=doc_name,
+                    page=page_number,
+                    locate=_locator(page_number),
+                    max_chars=max_chars,
+                ),
             )
 
 

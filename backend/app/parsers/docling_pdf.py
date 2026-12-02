@@ -24,7 +24,7 @@ import fitz
 
 from .. import annotations
 from .base import ParseError
-from .chunking import MAX_CHUNK_CHARS, PageResult, Unit, build_chunks, clean_text, normalize_bbox, split_long_text
+from .chunking import PageResult, Unit, build_chunks, chunk_max_chars, clean_text, normalize_bbox, split_long_text
 from .lineboxes import page_lines, text_bbox
 
 name = "docling"
@@ -68,6 +68,7 @@ def iter_pages(
     converter = _get_converter()
     total = page_count(source)
     heading: str | None = None
+    max_chars = chunk_max_chars(doc_name)
 
     try:
         fast_document = fitz.open(str(source))
@@ -118,7 +119,7 @@ def iter_pages(
 
                 verbatim = label == "code"
                 cleaned = clean_text(text, verbatim=verbatim)
-                pieces = split_long_text(cleaned, MAX_CHUNK_CHARS, verbatim=verbatim)
+                pieces = split_long_text(cleaned, max_chars, verbatim=verbatim)
                 lines: list[tuple[str, tuple[float, ...]]] = []
                 line_width, line_height = width, height
                 if len(pieces) > 1 and fast_document is not None:
@@ -163,6 +164,7 @@ def iter_pages(
                     page=page_number,
                     locate=_locator(page_number),
                     initial_heading=heading,
+                    max_chars=max_chars,
                 )
                 # A section opened on an earlier page still names the paragraphs here.
                 if chunks and chunks[-1].get("heading"):

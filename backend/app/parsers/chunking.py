@@ -8,6 +8,7 @@ and gives each chunk its W3C selectors.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,10 +16,29 @@ from typing import Any
 from .. import annotations
 
 MAX_CHUNK_CHARS = 450
+OCR_CHUNK_MAX_CHARS = 120
 MAX_HEADING_CHARS = 300
 
 _SPACES_RE = re.compile(r"[ \t]+")
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[。！？!?；;\n])")
+
+
+def chunk_max_chars(doc_name: str) -> int:
+    """OCR pages get finer chunks so a citation highlights a few lines, not a page.
+
+    The OCR tool writes ``*.ocr.pdf``. The text layer of those files is one
+    line per block, so the normal 450-character merge turns most of a page into
+    one citation rectangle. Keeping the same block text but merging fewer lines
+    makes highlights precise without changing OCR or the chunk fields.
+    """
+
+    name = doc_name.strip().lower()
+    if not (name.endswith(".ocr.pdf") or ".ocr." in name):
+        return MAX_CHUNK_CHARS
+    try:
+        return max(40, int(os.getenv("OCR_CHUNK_MAX_CHARS", str(OCR_CHUNK_MAX_CHARS))))
+    except ValueError:
+        return OCR_CHUNK_MAX_CHARS
 
 
 @dataclass(slots=True)
@@ -163,18 +183,20 @@ def build_chunks(
     page: int,
     locate=None,
     initial_heading: str | None = None,
+    max_chars: int = MAX_CHUNK_CHARS,
 ) -> list[dict[str, Any]]:
     """Merge units into page-local chunks.
 
     ``locate(group)`` returns the format-specific locator fields for a chunk
     (``bboxes`` for PDF, ``cfi`` for EPUB). A chunk's ``heading`` is the nearest
     heading unit at or before it, carried in through ``initial_heading`` when
-    the section started on an earlier page.
+    the section started on an earlier page. ``max_chars`` lets OCR documents
+    use a finer granularity than ordinary PDFs.
     """
 
     chunks: list[dict[str, Any]] = []
     heading = initial_heading
-    groups = merge_units(units)
+    groups = merge_units(units, max_chars=max_chars)
 
     for index, group in enumerate(groups):
         text = "\n".join(unit.text for unit in group).strip()

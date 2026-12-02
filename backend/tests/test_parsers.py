@@ -21,6 +21,7 @@ from lxml import etree
 from app import parsers, store
 from app.parsers import epub as epub_parser
 from app.parsers import lineboxes, pymupdf_pdf
+from app.parsers.chunking import chunk_max_chars
 
 FIXTURE_PDF = Path(__file__).parent / "fixtures" / "reader-smoke.pdf"
 XHTML = "http://www.w3.org/1999/xhtml"
@@ -362,6 +363,13 @@ def test_a_long_block_split_into_chunks_gets_line_level_bboxes(tmp_path: Path) -
         round(next_box[1] - box[3], 4) >= 0.0
         for box, next_box in zip(boxes, boxes[1:])
     )
+
+
+def test_ocr_documents_use_finer_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert chunk_max_chars("book.pdf") == 450
+    assert chunk_max_chars("book.ocr.pdf") == 120
+    monkeypatch.setenv("OCR_CHUNK_MAX_CHARS", "80")
+    assert chunk_max_chars("book.ocr.pdf") == 80
 
 
 def test_text_bbox_aligns_across_line_reflow_and_whitespace() -> None:
