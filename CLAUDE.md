@@ -74,7 +74,7 @@ citations → delta* → (error?) → done
 - 文本增量使用 `delta`；失败时可以在已输出内容后发 `error`；最后仍必须发 `done`。
 - 禁止改变事件顺序、字段名或把引用映射拆成另一个接口；前端流解析器和 [c1] 角标依赖这个协议。
 - 请求使用 `doc_ids` 表示勾选范围；`doc_id` 仅保留单资料兼容。Snip 使用可选字段 `image_base64`、`page`、`page_text`、`snip_doc_id`。
-- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。没有真实 Key（`local` / `ollama` 等占位值不算）也没有非默认 Base URL 时必须直接返回「未配置模型」，禁止用占位 Key 默认调用云端。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
+- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。没有真实 Key（`local` / `ollama` 等占位值不算）也没有非默认 Base URL 时，必须在检索之前直接返回「未配置模型」，禁止用占位 Key 默认调用云端。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
 - `POST /api/documents` 使用 multipart `file` + `kind`；`kind` 的取值和持久化字段不要改名。上传接口只落盘并入队，立即返回 `status: "queued"` 的元数据，不同步解析。
 
 ### 4. 任务队列与 Worker

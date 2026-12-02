@@ -145,6 +145,13 @@ def test_chat_without_model_config_is_rejected(client: TestClient, monkeypatch: 
     drain_queue()
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    retrieval_calls: list[int] = []
+
+    async def fail_if_retrieval_runs(*args, **kwargs):
+        retrieval_calls.append(1)
+        raise AssertionError("retrieval must not run without a model endpoint")
+
+    monkeypatch.setattr(main_module, "retrieve_top_chunks", fail_if_retrieval_runs)
 
     response = client.post("/api/chat", json={"doc_ids": [document["id"]], "question": "候鸟"})
     assert response.status_code == 400
@@ -162,6 +169,7 @@ def test_chat_without_model_config_is_rejected(client: TestClient, monkeypatch: 
     response = client.post("/api/chat", json={"doc_ids": [document["id"]], "question": "候鸟"})
     assert response.status_code == 400
     assert "未配置模型" in response.json()["detail"]
+    assert retrieval_calls == []
 
 
 def test_model_config_accepts_local_key_with_a_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,6 +365,19 @@ def test_diagram_repair_strips_fences_and_detects_no_change(client: TestClient, 
     monkeypatch.setattr(main_module, "complete", echo)
     assert client.post("/api/diagrams/repair", json=body).json() == {"repaired": None}
     assert client.post("/api/diagrams/repair", json={**body, "kind": "graphviz"}).status_code == 422
+
+
+def test_diagram_repair_without_model_returns_the_config_reason(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    response = client.post(
+        "/api/diagrams/repair",
+        json={"kind": "mermaid", "source": "bad", "error": "syntax"},
+    )
+    assert response.status_code == 400
+    assert "未配置模型" in response.json()["detail"]
 
 
 def test_frontend_pages_carry_the_script_policy(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

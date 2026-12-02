@@ -454,12 +454,17 @@ export async function streamChat({
   }
 }
 
+export interface DiagramRepairResult {
+  repaired: string | null
+  error: string | null
+}
+
 export async function repairDiagram(
   kind: 'mermaid' | 'markmap',
   source: string,
   error: string,
   settings: ApiSettings,
-): Promise<string | null> {
+): Promise<DiagramRepairResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (settings.apiKey.trim()) {
     headers['X-API-Key'] = settings.apiKey.trim()
@@ -473,16 +478,30 @@ export async function repairDiagram(
   if (settings.lightModel.trim()) {
     headers['X-Light-Model'] = settings.lightModel.trim()
   }
-  const response = await fetch(`${API_BASE}/api/diagrams/repair`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ kind, source, error }),
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}/api/diagrams/repair`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind, source, error }),
+    })
+  } catch {
+    return { repaired: null, error: '无法连接后端服务。' }
+  }
   if (!response.ok) {
-    return null
+    let detail = `HTTP ${response.status}`
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      if (typeof body.detail === 'string' && body.detail.trim()) {
+        detail = body.detail.trim()
+      }
+    } catch {
+      // A non-JSON error still has a useful status code.
+    }
+    return { repaired: null, error: detail }
   }
   const body = (await response.json()) as { repaired: string | null }
-  return body.repaired
+  return { repaired: body.repaired, error: null }
 }
 
 export async function createCard(payload: {
