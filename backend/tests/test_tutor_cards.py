@@ -186,6 +186,29 @@ def test_only_pending_cards_can_be_deleted() -> None:
         cards.delete_card(active["id"])
 
 
+def test_create_move_and_delete_decks() -> None:
+    deck = cards.create_deck("期末考试")
+    assert deck.name == "期末考试"
+
+    card = cards.create_card(
+        front="Q", back="A", status="active", deck_id=deck.id
+    )
+    assert card["deck_id"] == deck.id
+    assert cards.review_queue(deck_id=deck.id, now=NOW)
+
+    with pytest.raises(cards.CardStateError):
+        cards.delete_deck(deck.id)
+
+    moved = cards.update_card(card["id"], deck_id=cards.DEFAULT_DECK_ID)
+    assert moved["deck_id"] == cards.DEFAULT_DECK_ID
+    cards.delete_deck(deck.id)
+    with pytest.raises(cards.DeckNotFound):
+        cards.load_deck(deck.id)
+
+    with pytest.raises(cards.CardStateError):
+        cards.delete_deck(cards.DEFAULT_DECK_ID)
+
+
 def test_summary_counts_due_and_pending() -> None:
     cards.create_card(front="待审", back="A")
     cards.create_card(front="已启用", back="B", status="active")

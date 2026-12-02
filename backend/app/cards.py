@@ -88,6 +88,41 @@ def list_decks() -> list[Deck]:
     return [_row_to_deck(row) for row in rows]
 
 
+def create_deck(
+    name: str, *, desired_retention: float = DEFAULT_RETENTION
+) -> Deck:
+    name = name.strip()
+    if not name:
+        raise ValueError("牌组名称不能为空。")
+    if len(name) > 80:
+        raise ValueError("牌组名称不能超过 80 个字符。")
+    if not MIN_RETENTION <= desired_retention <= MAX_RETENTION:
+        raise ValueError(
+            f"目标保留率需在 {MIN_RETENTION:.2f} 到 {MAX_RETENTION:.2f} 之间。"
+        )
+    deck_id = f"deck_{uuid4().hex}"
+    with db.connect() as connection:
+        connection.execute(
+            "INSERT INTO decks (id, name, exam_date, desired_retention, created_at) "
+            "VALUES (?, ?, NULL, ?, ?)",
+            (deck_id, name, desired_retention, db.utcnow()),
+        )
+    return load_deck(deck_id)
+
+
+def delete_deck(deck_id: str) -> None:
+    if deck_id == DEFAULT_DECK_ID:
+        raise CardStateError("默认牌组不能删除。")
+    load_deck(deck_id)
+    with db.connect() as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM cards WHERE deck_id = ?", (deck_id,)
+        ).fetchone()[0]
+        if count:
+            raise CardStateError("牌组里还有卡片，先把卡片移走或删除。")
+        connection.execute("DELETE FROM decks WHERE id = ?", (deck_id,))
+
+
 def update_deck(
     deck_id: str,
     *,

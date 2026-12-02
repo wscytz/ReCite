@@ -46,6 +46,7 @@ from .schemas import (
     CardReviewRequest,
     CardUpdateRequest,
     ChatRequest,
+    DeckCreateRequest,
     DeckUpdateRequest,
     TutorSessionRequest,
 )
@@ -436,6 +437,33 @@ async def get_decks() -> dict[str, Any]:
             for deck in cards.list_decks()
         ]
     }
+
+
+@app.post("/api/decks", status_code=201)
+async def create_deck(body: DeckCreateRequest) -> dict[str, Any]:
+    try:
+        deck = cards.create_deck(body.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "deck": {
+            "id": deck.id,
+            "name": deck.name,
+            "exam_date": deck.exam_date,
+            "desired_retention": deck.desired_retention,
+        }
+    }
+
+
+@app.delete("/api/decks/{deck_id}", status_code=204)
+async def delete_deck(deck_id: str) -> Response:
+    try:
+        cards.delete_deck(deck_id)
+    except cards.DeckNotFound as exc:
+        raise HTTPException(status_code=404, detail="牌组不存在。") from exc
+    except cards.CardStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(status_code=204)
 
 
 @app.patch("/api/decks/{deck_id}")

@@ -71,6 +71,10 @@ class CardReviewRequest(BaseModel):
     duration_ms: int | None = Field(default=None, ge=0, le=600_000)
 
 
+class DeckCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
 class DeckUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     exam_date: str | None = Field(default=None, max_length=10)

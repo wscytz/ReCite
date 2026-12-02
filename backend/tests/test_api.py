@@ -364,3 +364,17 @@ def test_tutor_session_endpoint_validates_scope(client: TestClient) -> None:
     )
     assert response.status_code == 409
     assert client.post("/api/tutor/sessions", json={"doc_ids": ["nope"]}).status_code == 404
+
+
+def test_deck_endpoints(client: TestClient) -> None:
+    created = client.post("/api/decks", json={"name": "期末考试"})
+    assert created.status_code == 201
+    deck = created.json()["deck"]
+    assert deck["name"] == "期末考试"
+
+    listed = client.get("/api/decks").json()["decks"]
+    assert any(item["id"] == deck["id"] for item in listed)
+
+    assert client.delete(f"/api/decks/{deck['id']}").status_code == 204
+    assert client.delete("/api/decks/default").status_code == 409
+    assert client.delete("/api/decks/nope").status_code == 404
