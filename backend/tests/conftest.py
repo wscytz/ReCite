@@ -19,6 +19,8 @@ def isolated_data_dir(tmp_path, monkeypatch):
     # The layout-model channel is slow to load; tests that need it opt in.
     monkeypatch.setenv("PDF_PARSER", "pymupdf")
     monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_BASE_URL", raising=False)
+    monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_LIGHT_MODEL", raising=False)
     for name in (
         "CONTEXTUAL_RETRIEVAL",

@@ -318,15 +318,18 @@ export function SettingsDialog({ initial, onSave, onClose }: SettingsDialogProps
                   {retrievalInfo?.available
                     ? retrievalInfo.documents.generating + retrievalInfo.documents.queued > 0
                       ? '生成中'
-                      : '已开启'
+                      : retrievalInfo.auto
+                        ? '已开启'
+                        : '已开启（手动）'
                     : retrievalInfo?.enabled
                       ? '待配置'
                       : '未开启'}
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-4 text-[#6F6F6A]">
-                索引阶段为每个片段生成背景摘要，只进入检索与向量，不进入回答。使用
-                backend/.env 的 OPENAI_* 配置，不读取上方字段。
+                {retrievalInfo?.auto === false
+                  ? '手动生成时，为每个片段生成背景摘要；摘要只进入检索与向量，不进入回答。使用 backend/.env 的 OPENAI_* 配置，不读取上方字段。'
+                  : '索引阶段为每个片段生成背景摘要，只进入检索与向量，不进入回答。使用 backend/.env 的 OPENAI_* 配置，不读取上方字段。'}
               </p>
 
               {retrievalInfo === null ? (

@@ -1,4 +1,5 @@
 import type { Chunk, CitationMap } from '../types'
+import { normalizeCitationBrackets } from './markdown'
 
 function escapeInline(value: string): string {
   return value.replace(/([\\`*_\[\]])/g, '\\$1')
@@ -17,8 +18,9 @@ export function citedKeysInAnswer(answer: string): string[] {
   const seen = new Set<string>()
   const matcher = /\[(c[1-6])\]/gi
   let match: RegExpExecArray | null
+  const normalized = normalizeCitationBrackets(answer)
 
-  while ((match = matcher.exec(answer)) !== null) {
+  while ((match = matcher.exec(normalized)) !== null) {
     const key = match[1].toLowerCase()
     if (!seen.has(key)) {
       seen.add(key)
@@ -34,6 +36,7 @@ export function buildMarkdownCard(
   answer: string,
   citations: CitationMap,
 ): string {
+  const normalizedAnswer = normalizeCitationBrackets(answer)
   const parts: string[] = [
     '## 问题',
     '',
@@ -41,14 +44,14 @@ export function buildMarkdownCard(
     '',
     '## 回答',
     '',
-    answer.trim(),
+    normalizedAnswer.trim(),
     '',
     '## 引用来源',
     '',
   ]
 
   const cited: Array<{ key: string; chunk: Chunk }> = []
-  for (const key of citedKeysInAnswer(answer)) {
+  for (const key of citedKeysInAnswer(normalizedAnswer)) {
     const chunk = citations[key]
     if (chunk) {
       cited.push({ key, chunk })

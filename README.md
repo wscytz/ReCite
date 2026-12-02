@@ -295,7 +295,7 @@ PORT=8001 ./start.sh      # 自定义端口
 | 通义千问兼容模式 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
 | Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` |
 
-> 框选提问需要模型支持 `image_url` 视觉输入；普通文本问答无此限制。可用 `OPENAI_VISION_MODEL` 单独指定更便宜的视觉模型，主模型保持不变。
+> 框选提问需要模型支持 `image_url` 视觉输入；普通文本问答无此限制。可用 `OPENAI_VISION_MODEL` 单独指定更便宜的视觉模型（仅在使用后端端点时生效，主模型保持不变）。没有真实 Key 且 Base URL 仍是默认 OpenAI 地址时，聊天会直接提示未配置，不会把资料发到云端。
 
 后端 `.env` 可提供的默认值（前端填写优先）：
 
@@ -304,7 +304,7 @@ OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
 OPENAI_LIGHT_MODEL=
-OPENAI_VISION_MODEL=         # 框选提问的视觉模型；留空沿用 OPENAI_MODEL
+OPENAI_VISION_MODEL=         # 框选提问的视觉模型；留空使用请求/主模型
 
 # 可选：向量化。不配置就是纯全文检索，不会产生任何向量调用。
 EMBEDDING_MODEL=
@@ -431,7 +431,7 @@ data: {"type":"done"}
 ## 检索说明
 
 - 全文索引使用 LanceDB 原生索引与 ICU 分词；查询里的引号、括号、`+`、反斜杠等符号会先被清洗为普通文本。
-- 配置 `EMBEDDING_MODEL` 后，解析完成会顺带写入向量，检索升级为混合 + RRF；更换模型（名称或维度变化）会使旧向量作废并自动重建。
+- 配置 `EMBEDDING_MODEL` 且端点可用（真实 Key，或非默认 Base URL）后，解析完成会顺带写入向量，检索升级为混合 + RRF；更换模型（名称或维度变化）会使旧向量作废并自动重建。默认 OpenAI 地址没有真实 Key 时保持纯全文，`/api/status` 会说明原因。
 - 开启 `CONTEXTUAL_RETRIEVAL=1` 后，每个片段会多一段 60–120 字的背景摘要。摘要进入全文索引与向量，但回答提示词只使用原始片段文字；摘要生成失败时退回「第 N 页 · 章节」式元数据。
 - 配置 `RERANK_BASE_URL` 与 `RERANK_MODEL` 后，先取 Top-30 候选交给重排器，再取 Top-6；重排调用失败、超时或返回空结果时保持原召回顺序，不影响回答。
 - LanceDB 不可用、索引未就绪或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种分块结构，并且都会使用上下文摘要与章节标题。

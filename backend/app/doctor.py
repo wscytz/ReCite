@@ -126,13 +126,18 @@ def snapshot() -> dict[str, Any]:
 
 
 def render(info: dict[str, Any]) -> str:
+    vision = (
+        info["vision_model"] or "沿用主模型"
+        if info["model_configured"]
+        else "未配置（缺少模型端点）"
+    )
     lines = [
         "== 后台能力自检 ==",
         f"仓库: {info['root']}",
         f"数据目录: {info['data_dir']}",
         f".env: {info['env_path']}（{'存在' if info['env_exists'] else '不存在，使用进程环境与默认值'}）",
         f"后端模型配置: {'已设置' if info['model_configured'] else '未设置'}（不打印 Key）",
-        f"视觉模型: {info['vision_model'] or ('沿用主模型' if info['model_configured'] else '未配置')}（框选提问）",
+        f"视觉模型: {vision}",
         f"Python: {info['python']}",
         f"ffmpeg: {info['ffmpeg'] or '未找到'}",
         f"ffprobe: {info['ffprobe'] or '未找到'}",

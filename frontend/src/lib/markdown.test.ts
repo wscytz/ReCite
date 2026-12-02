@@ -17,6 +17,21 @@ describe('prepareMarkdown', () => {
     expect(prepareMarkdown('依据［C2］，继续。', false)).toContain('[c2，](#cite-c2)')
   })
 
+  it('does not rewrite citations inside code fences or inline code', () => {
+    const fenced = prepareMarkdown('正文 [c1]\n```md\n示例 [c1]\n```', false)
+    expect(fenced).toContain('[c1](#cite-c1)')
+    expect(fenced).toContain('示例 [c1]')
+    expect(fenced).not.toContain('示例 [c1](#cite-c1)')
+
+    const inline = prepareMarkdown('正文 [c1]，写法 `[c1]`。', false)
+    expect(inline).toContain('`[c1]`')
+  })
+
+  it('hides an unfinished fullwidth citation while streaming', () => {
+    expect(prepareMarkdown('依据［c', true)).toBe('依据')
+    expect(prepareMarkdown('依据［c3', true)).toBe('依据')
+  })
+
   it('hides a partial citation while streaming', () => {
     expect(prepareMarkdown('依据[c', true)).toBe('依据')
   })
