@@ -74,7 +74,7 @@
 - 模型的判定写在回复首行（`<<TUTOR verdict=correct|partial|wrong misconception=...>>`），后端在流式输出中剥离；解析不到时按「未判定」处理，状态不前进。
 - 答错且点出误区会自动生成待审卡片；「查看解析并记入错题」会用完整解析升级同一张草稿，不会重复建卡。
 - 顶部「复习」打开复习面板：
-  - 待审收件箱：编辑正反面，保存并启用、仅保存或弃用；
+  - 待审收件箱：编辑正反面，保存并启用、仅保存或弃用；来源带片段时可「跳到原文」；
   - 今日复习：显示答案后按 重来 / 困难 / 良好 / 简单 评分，可撤销上一次评分；
   - 统计：近 30 天每日复习量（按四档评分堆叠）、记得率、活跃卡片、今日到期与未来 7 天到期预测；
   - 考期与准备度：设置考试日期后展示距考天数、目标保留率与全牌组平均预测召回率。
@@ -311,6 +311,7 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `POST /api/documents` | 上传 PDF / EPUB（multipart：`file`、`kind`），立即返回 `queued` 元数据 |
 | `GET /api/documents/{doc_id}` | 元数据 + EPUB 目录（`toc`） |
 | `GET /api/documents/{doc_id}/file` | 原始文件 |
+| `GET /api/chunks/{chunk_id}` | 单个文本片段（含 bboxes 与 W3C selectors） |
 | `POST /api/documents/{doc_id}/reparse` | 重新排队解析（202） |
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
@@ -367,7 +368,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、MCP 工具注册与只读行为、API 生命周期与 SSE 顺序。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。
 
 ## 已知边界
 
