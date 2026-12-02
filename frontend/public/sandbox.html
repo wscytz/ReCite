@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Zero-external policy for the sandbox host. The artifact wrapper
+         repeats it, so both documents are covered even if one is replaced. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>交互实验沙箱</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      // This page is loaded inside <iframe sandbox="allow-scripts">, so it has
+      // an opaque origin: it can talk to the parent only through postMessage.
+      // It accepts exactly one render command and then replaces itself.
+      ;(function () {
+        var rendered = false
+        window.addEventListener('message', function (event) {
+          if (event.source !== window.parent) {
+            return
+          }
+          var data = event.data
+          if (
+            !data ||
+            data.type !== 'artifact-render' ||
+            typeof data.html !== 'string' ||
+            rendered
+          ) {
+            return
+          }
+          rendered = true
+          document.open()
+          document.write(data.html)
+          document.close()
+        })
+      })()
+    </script>
+  </body>
+</html>

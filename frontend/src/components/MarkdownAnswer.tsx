@@ -10,6 +10,12 @@ const DiagramBlock = lazy(() =>
   import('./DiagramBlock').then((module) => ({ default: module.DiagramBlock })),
 )
 
+// Interactive artifacts run inside an isolated sandbox; load the wrapper only
+// when the model actually emits an ```artifact fence.
+const ArtifactBlock = lazy(() =>
+  import('./ArtifactBlock').then((module) => ({ default: module.ArtifactBlock })),
+)
+
 interface MarkdownAnswerProps {
   content: string
   citations: CitationMap
@@ -127,10 +133,23 @@ export function MarkdownAnswer({
       const first = Array.isArray(children) ? children[0] : children
       if (isValidElement(first)) {
         const className = (first.props as { className?: string }).className ?? ''
-        const match = /language-(mermaid|markmap)/.exec(className)
+        const match = /language-(mermaid|markmap|artifact)/.exec(className)
         if (match) {
-          const kind = match[1] as 'mermaid' | 'markmap'
+          const kind = match[1] as 'mermaid' | 'markmap' | 'artifact'
           const source = codeText((first.props as { children?: ReactNode }).children).trim()
+          if (source && kind === 'artifact') {
+            return (
+              <Suspense
+                fallback={
+                  <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 font-mono text-[11.5px] text-muted last:mb-0">
+                    正在加载交互沙箱…
+                  </pre>
+                }
+              >
+                <ArtifactBlock source={source} />
+              </Suspense>
+            )
+          }
           if (source) {
             return (
               <Suspense
@@ -140,7 +159,7 @@ export function MarkdownAnswer({
                   </pre>
                 }
               >
-                <DiagramBlock kind={kind} source={source} settings={settings} />
+                <DiagramBlock kind={kind as 'mermaid' | 'markmap'} source={source} settings={settings} />
               </Suspense>
             )
           }

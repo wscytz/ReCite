@@ -40,7 +40,10 @@ function bufferUnclosedFence(text: string): string {
   if (!open || openingLine < 0) {
     return text
   }
-  return [...lines.slice(0, openingLine), '', '（图表生成中…）'].join('\n')
+  const language = lines[openingLine].trimStart().slice(3).trim().toLowerCase()
+  const placeholder =
+    language === 'artifact' ? '（交互实验生成中…）' : '（图表生成中…）'
+  return [...lines.slice(0, openingLine), '', placeholder].join('\n')
 }
 
 export function citationKeyFromHref(href: string | undefined): string | null {
