@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Check, RotateCcw, X } from 'lucide-react'
+import { Archive, Check, Download, RotateCcw, X } from 'lucide-react'
 import {
   deleteCard,
   fetchReviewQueue,
@@ -455,6 +455,28 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
 
               <p className="text-[10px] leading-4 text-[#7C7C77]">
                 记得率 = 良好 + 简单 占有效复习的比例；撤销的记录仍计入活动量，但不计入记得率。到期预测按本地日历日统计。
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <a
+                  href="/api/export/cards.md"
+                  download
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
+                >
+                  <Download size={12} aria-hidden="true" />
+                  下载卡片 Markdown
+                </a>
+                <a
+                  href="/api/export/backup.zip"
+                  download
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
+                >
+                  <Archive size={12} aria-hidden="true" />
+                  下载完整备份 .zip
+                </a>
+              </div>
+              <p className="text-[10px] leading-4 text-[#7C7C77]">
+                备份包含 app.db 与原始资料；检索索引会在下次启动时重建。请妥善保管，不要上传到公开位置。
               </p>
             </div>
           ) : currentCard ? (
