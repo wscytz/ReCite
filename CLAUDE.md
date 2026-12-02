@@ -24,7 +24,7 @@ cd backend && uv run python -m app.worker
 cd backend && uv run python -m app.mcp_server
 
 # 仅前端检查
-cd frontend && npm run typecheck && npm run build
+cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
 - 依赖由 uv 管理：`backend/pyproject.toml` + `backend/uv.lock` 是真相源。API 运行时依赖与 Worker 依赖（`worker` 组，含 Docling）分组声明。

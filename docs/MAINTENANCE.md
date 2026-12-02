@@ -68,7 +68,7 @@ git reset --hard <good-sha>
 ./check.sh
 ```
 
-它依次执行后端 pytest、`uv pip check`、前端 typecheck、前端生产构建、OCR 纯函数测试。测试固定样本是 `backend/tests/fixtures/reader-smoke.pdf`。
+它依次执行后端 pytest、`uv pip check`、前端 typecheck、前端生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。测试固定样本是 `backend/tests/fixtures/reader-smoke.pdf`。
 
 大改之后，再手工走一遍（约两分钟）：
 
@@ -164,6 +164,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 | 后端测试 | `cd backend && uv run pytest tests -q` |
 | 后端依赖一致性 | `cd backend && uv pip check` |
 | 前端类型检查 | `cd frontend && npm run typecheck` |
+| 前端纯函数测试 | `cd frontend && npm run test` |
 | 前端生产构建 | `cd frontend && npm run build` |
 | 重建 PDF.js 本地资源 | `cd frontend && npm run copy-pdf-assets` |
 | 只跑 Worker（前台） | `cd backend && uv run python -m app.worker` |
