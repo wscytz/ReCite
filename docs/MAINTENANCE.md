@@ -8,7 +8,7 @@
 
 | 契约 | 当前约定 |
 | --- | --- |
-| 归一化 bbox | `[left, top, right, bottom]`，左上角原点，按页宽/页高归一化到 `0.0–1.0`，4 位小数。每个原始文本块一个矩形，双栏页不能合并。 |
+| 归一化 bbox | `[left, top, right, bottom]`，左上角原点，按页宽/页高归一化到 `0.0–1.0`，4 位小数。每个原始文本块或块内被拆分的行组一个矩形，双栏页不能合并。 |
 | 分块字段 | `id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；EPUB 额外 `cfi`、`heading`。`id` 为 `{doc_id}_p{page}_{序号}`。 |
 | SSE 顺序 | `citations` 第一条；随后 `delta`；失败时 `error`；最后一定 `done`。 |
 | 任务队列 | 解析与建索引只在 Worker 里；任务可重入、按页检查点、失败写清原因。 |
@@ -173,7 +173,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 21. **播客字幕与音频不同步**：时间轴来自每条 WAV 的实际帧数，轮换间固定 400ms；如果改了 `PAUSE_MS`，旧播客的时间轴不会自动迁移，需要重新生成。播放器只按 `audio.currentTime` 高亮，不要用 setTimeout 自己数。
 22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
 23. **doctor.sh 报告配置不一致**：按输出修 `backend/.env`。常见原因是开关已开但缺 `OPENAI_*`、`RERANK_*` 只配了一半、或 `TTS_MODEL` 已配但本机缺 ffmpeg。改完重启 API 与 Worker；`./doctor.sh --strict` 会把所有回退态也判为失败，适合上线前检查。
-24. **普通 PDF 高亮框过大 / 连带下方 Listing**：根因是 `get_text("blocks")` 的块级外包矩形，且同一个 block 被拆成多个 chunk 时共享整块 bbox；代码/Listing 块也可能被并入相邻段落。真实样本：`Chen2026-MetamoDecode.pdf` 第 2 页右栏的段落尾句与 Listing 1 在同一个 chunk，首个 bbox 覆盖整个段落块。扫描 OCR 因为每行独立，反而没有这个问题。最小修复方向是保持现有分块粒度，把坐标下沉到 `get_text("dict")` 的 lines 级矩形并按行组/同栏连续行合并；不要在未验证前改分块或调 BM25。
+24. **普通 PDF 高亮框过大 / 连带下方 Listing（已修复 2026-12-02）**：旧根因是 `get_text("blocks")` 的块级外包矩形，且同一个 block 被拆成多个 chunk 时共享整块 bbox。现在 `app/ingest.py` 在块被 `split_long_text` 拆分时，用 `get_text("dict")` 的 lines 级矩形按文本区间归并；未拆分的块仍保留原 block bbox。真实样本 `Chen2026-MetamoDecode.pdf` 第 2 页右栏的两个 chunk 已不再共享整段矩形。若再次出现，先检查 block 文本与 dict 行文本是否完全一致（不一致会安全回退整块 bbox），并跑 `test_a_long_block_split_into_chunks_gets_line_level_bboxes`。
 25. **聊天返回「未配置模型」**：后端没有 `OPENAI_API_KEY`，且 `OPENAI_BASE_URL` 为空或仍是默认 OpenAI 地址。这是刻意的隐私保护：不再用占位 Key 把本地资料发到云端。配置 `backend/.env`，或在「API 设置」里填 Base URL / Key；本地无 Key 网关只需填非默认 Base URL。框选提问可用 `OPENAI_VISION_MODEL` 单独指定视觉模型；向量检索同样需要真实 Key 或非默认 Base URL。
 
 ## 不要在没有迁移方案时动的东西

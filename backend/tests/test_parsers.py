@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import fitz
 import pytest
 from lxml import etree
 
@@ -333,6 +334,34 @@ def test_fast_pdf_adapter_reports_pages_and_progress() -> None:
 def test_fast_pdf_adapter_resumes_from_a_page() -> None:
     pages = list(pymupdf_pdf.iter_pages(FIXTURE_PDF, doc_id="dddddddddddd", doc_name="f.pdf", start_page=5))
     assert [page.page for page in pages] == [5, 6, 7]
+
+
+def test_a_long_block_split_into_chunks_gets_line_level_bboxes(tmp_path: Path) -> None:
+    source = fitz.open()
+    page = source.new_page()
+    page.insert_textbox(
+        fitz.Rect(50, 50, 300, 700),
+        "This is a long paragraph used to test line level boxes. " * 30,
+        fontsize=10,
+    )
+    pdf = tmp_path / "long-block.pdf"
+    pdf.write_bytes(source.tobytes())
+    source.close()
+
+    pages = list(pymupdf_pdf.iter_pages(pdf, doc_id="eeeeeeeeeeee", doc_name="long.pdf"))
+    chunks = pages[0].chunks
+    assert len(chunks) >= 3
+    assert all(len(chunk["bboxes"]) == 1 for chunk in chunks)
+
+    boxes = [chunk["bboxes"][0] for chunk in chunks]
+    # Every chunk used to repeat the whole block's rectangle; now each one
+    # points at the lines it actually contains.
+    assert len({tuple(box) for box in boxes}) == len(boxes)
+    assert [box[1] for box in boxes] == sorted(box[1] for box in boxes)
+    assert all(
+        round(next_box[1] - box[3], 4) >= 0.0
+        for box, next_box in zip(boxes, boxes[1:])
+    )
 
 
 def test_parser_routing() -> None:
