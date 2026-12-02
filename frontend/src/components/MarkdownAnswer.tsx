@@ -1,6 +1,9 @@
 import ReactMarkdown, { type Components } from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
+import remarkMath from 'remark-math'
 import { Suspense, isValidElement, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
+import 'katex/dist/katex.min.css'
 import { citationKeyFromHref, prepareMarkdown } from '../lib/markdown'
 import type {
   ApiSettings,
@@ -241,7 +244,11 @@ export function MarkdownAnswer({
     <div
       className={`md-body text-[14px] text-ink ${streaming ? 'is-streaming' : ''}`}
     >
-      <ReactMarkdown components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkMath]}
+        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+        components={components}
+      >
         {prepareMarkdown(content, streaming)}
       </ReactMarkdown>
     </div>
