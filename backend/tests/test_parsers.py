@@ -20,7 +20,7 @@ from lxml import etree
 
 from app import parsers, store
 from app.parsers import epub as epub_parser
-from app.parsers import pymupdf_pdf
+from app.parsers import lineboxes, pymupdf_pdf
 
 FIXTURE_PDF = Path(__file__).parent / "fixtures" / "reader-smoke.pdf"
 XHTML = "http://www.w3.org/1999/xhtml"
@@ -362,6 +362,30 @@ def test_a_long_block_split_into_chunks_gets_line_level_bboxes(tmp_path: Path) -
         round(next_box[1] - box[3], 4) >= 0.0
         for box, next_box in zip(boxes, boxes[1:])
     )
+
+
+def test_text_bbox_aligns_across_line_reflow_and_whitespace() -> None:
+    lines = [
+        ("Hello world", (10, 10, 100, 20)),
+        ("second line", (10, 20, 100, 30)),
+    ]
+    bbox, cursor = lineboxes.text_bbox(
+        lines,
+        "world second",
+        page_width=100,
+        page_height=100,
+    )
+    assert bbox == [0.1, 0.1, 1.0, 0.3]
+    assert cursor == len("Helloworldsecond")
+
+    missed, same_cursor = lineboxes.text_bbox(
+        lines,
+        "not on the page",
+        cursor=7,
+        page_width=100,
+        page_height=100,
+    )
+    assert missed is None and same_cursor == 7
 
 
 def test_parser_routing() -> None:

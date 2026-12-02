@@ -15,6 +15,7 @@ import fitz
 from . import annotations
 from .parsers.chunking import MAX_CHUNK_CHARS, Unit, build_chunks, clean_text, normalize_bbox, split_long_text
 from .parsers.chunking import PageResult
+from .parsers.lineboxes import bbox_key, line_groups, line_span_bbox
 
 
 class PdfIngestError(ValueError):
@@ -35,67 +36,6 @@ def check_readable(document: fitz.Document) -> None:
         raise PdfIngestError("PDF 中没有页面。")
 
 
-def _bbox_key(bbox: Any) -> tuple[float, ...]:
-    return tuple(round(float(value), 4) for value in bbox[:4])
-
-
-def _line_groups(page: fitz.Page) -> dict[tuple[float, ...], list[tuple[str, tuple[float, ...]]]]:
-    """Line text and bbox for each text block, keyed by the block's bbox.
-
-    ``get_text("blocks")`` gives one paragraph rectangle; ``get_text("dict")``
-    exposes the lines inside it. The keys match exactly, so a block split into
-    several chunks can point each chunk at the lines it actually contains.
-    """
-
-    groups: dict[tuple[float, ...], list[tuple[str, tuple[float, ...]]]] = {}
-    for block in page.get_text("dict").get("blocks", []):
-        if int(block.get("type", -1)) != 0:
-            continue
-        bbox = block.get("bbox") or ()
-        if len(bbox) < 4:
-            continue
-        lines: list[tuple[str, tuple[float, ...]]] = []
-        for line in block.get("lines", []):
-            text = clean_text("".join(str(span.get("text") or "") for span in line.get("spans", [])))
-            line_bbox = line.get("bbox") or ()
-            if text and len(line_bbox) >= 4:
-                lines.append((text, tuple(float(value) for value in line_bbox[:4])))
-        if lines:
-            groups[_bbox_key(bbox)] = lines
-    return groups
-
-
-def _line_span_bbox(
-    lines: list[tuple[str, tuple[float, ...]]],
-    text: str,
-    start: int,
-    end: int,
-    page_width: float,
-    page_height: float,
-) -> list[float] | None:
-    """Union of the line boxes overlapping ``text[start:end]``."""
-
-    joined = "\n".join(line_text for line_text, _ in lines)
-    if joined != text:
-        return None
-
-    selected: list[tuple[float, ...]] = []
-    offset = 0
-    for line_text, line_bbox in lines:
-        line_end = offset + len(line_text)
-        if line_end > start and offset < end:
-            selected.append(line_bbox)
-        offset = line_end + 1
-    if not selected:
-        return None
-
-    x0 = min(bbox[0] for bbox in selected)
-    y0 = min(bbox[1] for bbox in selected)
-    x1 = max(bbox[2] for bbox in selected)
-    y1 = max(bbox[3] for bbox in selected)
-    return normalize_bbox(x0, y0, x1, y1, page_width, page_height)
-
-
 def iter_pages(
     document: fitz.Document,
     *,
@@ -113,7 +53,7 @@ def iter_pages(
         if page_width <= 0 or page_height <= 0:
             continue
 
-        lines_by_block = _line_groups(page)
+        lines_by_block = line_groups(page)
         units: list[Unit] = []
         # text blocks are returned in content-stream order. Keeping that order is
         # usually better than sorting by y, which interleaves two-column pages.
@@ -133,7 +73,7 @@ def iter_pages(
             if bbox is None:
                 continue
 
-            lines = lines_by_block.get(_bbox_key((x0, y0, x1, y1)))
+            lines = lines_by_block.get(bbox_key((x0, y0, x1, y1)))
             cursor = 0
             for piece in split_long_text(text, MAX_CHUNK_CHARS):
                 if not piece:
@@ -141,7 +81,7 @@ def iter_pages(
                 locator = bbox
                 start = text.find(piece, cursor)
                 if lines and piece != text and start >= 0:
-                    sub_bbox = _line_span_bbox(
+                    sub_bbox = line_span_bbox(
                         lines, text, start, start + len(piece), page_width, page_height
                     )
                     if sub_bbox is not None:

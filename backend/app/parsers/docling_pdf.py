@@ -20,9 +20,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import fitz
+
 from .. import annotations
 from .base import ParseError
 from .chunking import MAX_CHUNK_CHARS, PageResult, Unit, build_chunks, clean_text, normalize_bbox, split_long_text
+from .lineboxes import page_lines, text_bbox
 
 name = "docling"
 BATCH_PAGES = 25
@@ -66,68 +69,128 @@ def iter_pages(
     total = page_count(source)
     heading: str | None = None
 
-    for batch_start in range(max(1, start_page), total + 1, BATCH_PAGES):
-        batch_end = min(batch_start + BATCH_PAGES - 1, total)
-        # Long PDFs are converted in ranges so peak memory stays bounded.
-        result = converter.convert(
-            str(source),
-            page_range=(batch_start, batch_end),
-            raises_on_error=False,
-            progress_callback=_progress_probe(batch_start, batch_end, total, on_progress),
-        )
-        if result.status.name != "SUCCESS" or result.document is None:
-            raise ParseError(f"版面解析失败（{result.status.name}），可改用 PDF_PARSER=pymupdf 重试。")
+    try:
+        fast_document = fitz.open(str(source))
+    except Exception:
+        fast_document = None
+    line_cache: dict[int, tuple[list[tuple[str, tuple[float, ...]]], float, float]] = {}
 
-        units_by_page: dict[int, list[Unit]] = {}
-        for item, _level in result.document.iterate_items():
-            label = getattr(getattr(item, "label", None), "value", None)
-            if label in _SKIPPED_LABELS or not getattr(item, "prov", None):
-                continue
+    try:
+        for batch_start in range(max(1, start_page), total + 1, BATCH_PAGES):
+            batch_end = min(batch_start + BATCH_PAGES - 1, total)
+            # Long PDFs are converted in ranges so peak memory stays bounded.
+            result = converter.convert(
+                str(source),
+                page_range=(batch_start, batch_end),
+                raises_on_error=False,
+                progress_callback=_progress_probe(batch_start, batch_end, total, on_progress),
+            )
+            if result.status.name != "SUCCESS" or result.document is None:
+                raise ParseError(f"版面解析失败（{result.status.name}），可改用 PDF_PARSER=pymupdf 重试。")
 
-            first = item.prov[0]
-            page_info = result.document.pages.get(first.page_no)
-            if page_info is None or not batch_start <= first.page_no <= batch_end:
-                continue
+            units_by_page: dict[int, list[Unit]] = {}
+            for item, _level in result.document.iterate_items():
+                label = getattr(getattr(item, "label", None), "value", None)
+                if label in _SKIPPED_LABELS or not getattr(item, "prov", None):
+                    continue
 
-            width, height = float(page_info.size.width), float(page_info.size.height)
-            bbox = _normalize(first.bbox, width, height)
-            if bbox is None:
-                continue
+                first = item.prov[0]
+                page_info = result.document.pages.get(first.page_no)
+                if page_info is None or not batch_start <= first.page_no <= batch_end:
+                    continue
 
-            text = _item_text(item, result.document)
-            if not text:
-                continue
-            if label in _HEADING_LABELS:
-                text = text.strip()[:300]
+                width, height = float(page_info.size.width), float(page_info.size.height)
+                bbox = _normalize(first.bbox, width, height)
+                if bbox is None:
+                    continue
+
+                text = _item_text(item, result.document)
                 if not text:
                     continue
-                units_by_page.setdefault(first.page_no, []).append(
-                    Unit(text=text, locator=bbox, heading=True)
-                )
-                continue
-
-            verbatim = label == "code"
-            cleaned = clean_text(text, verbatim=verbatim)
-            for piece in split_long_text(cleaned, MAX_CHUNK_CHARS, verbatim=verbatim):
-                if piece:
+                if label in _HEADING_LABELS:
+                    text = text.strip()[:300]
+                    if not text:
+                        continue
                     units_by_page.setdefault(first.page_no, []).append(
-                        Unit(text=piece, locator=bbox, verbatim=verbatim)
+                        Unit(text=text, locator=bbox, heading=True)
+                    )
+                    continue
+
+                verbatim = label == "code"
+                cleaned = clean_text(text, verbatim=verbatim)
+                pieces = split_long_text(cleaned, MAX_CHUNK_CHARS, verbatim=verbatim)
+                lines: list[tuple[str, tuple[float, ...]]] = []
+                line_width, line_height = width, height
+                if len(pieces) > 1 and fast_document is not None:
+                    if first.page_no not in line_cache:
+                        try:
+                            fast_page = fast_document.load_page(first.page_no - 1)
+                            line_cache[first.page_no] = (
+                                page_lines(fast_page),
+                                float(fast_page.rect.width),
+                                float(fast_page.rect.height),
+                            )
+                        except Exception:
+                            line_cache[first.page_no] = ([], width, height)
+                    page_lines_value, line_width, line_height = line_cache[first.page_no]
+                    lines = _lines_in_bbox(page_lines_value, bbox, line_width, line_height)
+
+                cursor = 0
+                for piece in pieces:
+                    if not piece:
+                        continue
+                    locator = bbox
+                    if lines:
+                        sub_bbox, cursor = text_bbox(
+                            lines,
+                            piece,
+                            cursor=cursor,
+                            page_width=line_width,
+                            page_height=line_height,
+                        )
+                        if sub_bbox is not None:
+                            locator = sub_bbox
+                    units_by_page.setdefault(first.page_no, []).append(
+                        Unit(text=piece, locator=locator, verbatim=verbatim)
                     )
 
-        for page_number in range(batch_start, batch_end + 1):
-            units = units_by_page.get(page_number, [])
-            chunks = build_chunks(
-                units,
-                doc_id=doc_id,
-                doc_name=doc_name,
-                page=page_number,
-                locate=_locator(page_number),
-                initial_heading=heading,
-            )
-            # A section opened on an earlier page still names the paragraphs here.
-            if chunks and chunks[-1].get("heading"):
-                heading = str(chunks[-1]["heading"])
-            yield PageResult(page=page_number, total_pages=total, chunks=chunks)
+            for page_number in range(batch_start, batch_end + 1):
+                units = units_by_page.get(page_number, [])
+                chunks = build_chunks(
+                    units,
+                    doc_id=doc_id,
+                    doc_name=doc_name,
+                    page=page_number,
+                    locate=_locator(page_number),
+                    initial_heading=heading,
+                )
+                # A section opened on an earlier page still names the paragraphs here.
+                if chunks and chunks[-1].get("heading"):
+                    heading = str(chunks[-1]["heading"])
+                yield PageResult(page=page_number, total_pages=total, chunks=chunks)
+    finally:
+        if fast_document is not None:
+            fast_document.close()
+
+
+def _lines_in_bbox(
+    lines: list[tuple[str, tuple[float, ...]]],
+    bbox: list[float],
+    width: float,
+    height: float,
+) -> list[tuple[str, tuple[float, ...]]]:
+    """Lines whose boxes overlap the layout item's normalized rectangle."""
+
+    if not lines:
+        return []
+    left, top, right, bottom = bbox
+    x0, y0, x1, y1 = left * width, top * height, right * width, bottom * height
+    selected = [
+        line
+        for line in lines
+        if line[1][2] > x0 and line[1][0] < x1 and line[1][3] > y0 and line[1][1] < y1
+    ]
+    return selected or lines
 
 
 def _item_text(item: Any, document: Any) -> str:
