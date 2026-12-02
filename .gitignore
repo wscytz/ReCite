@@ -1,13 +1,30 @@
 .DS_Store
 *.log
+*.tmp
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+!backend/.env.example
+backend/.env
 
 # Python
 backend/.venv/
+.venv/
 __pycache__/
 *.py[cod]
-backend/.env
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 
-# Uploaded documents and derived JSON
+# Uploaded documents and derived JSON (rebuildable cache)
+backend/data/*
+!backend/data/.gitkeep
+!backend/data/README.md
+!backend/data/docs/
 backend/data/docs/*
 !backend/data/docs/.gitkeep
 
@@ -16,3 +33,8 @@ frontend/node_modules/
 frontend/dist/
 frontend/public/pdfjs/
 frontend/.vite/
+*.tsbuildinfo
+frontend/coverage/
+
+# Local tool settings
+.claude/settings.local.json
