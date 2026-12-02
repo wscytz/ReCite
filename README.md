@@ -89,6 +89,11 @@ justasimple-reader/
 │               ├── source.pdf
 │               ├── meta.json
 │               └── chunks.json
+├── tools/
+│   └── ocr/                    # 可选：扫描版 PDF → 不可见 OCR 文字层
+│       ├── ocr_scan.py
+│       ├── pdf_layer.py
+│       └── requirements.lock
 └── frontend/
     ├── package.json
     ├── vite.config.ts
@@ -294,7 +299,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它会运行后端 pytest 冒烟、`pip check`、前端 typecheck 和生产构建。也可以分开执行：
+它会运行后端 pytest 冒烟、`pip check`、前端 typecheck/生产构建，以及 OCR 预处理纯函数测试。也可以分开执行：
 
 ```bash
 cd backend && .venv/bin/python -m pytest tests -q
@@ -323,9 +328,25 @@ cd ../frontend && npm run typecheck && npm run build
 - 前端由 `package-lock.json` 锁版本；后端由 `requirements.lock` 锁完整依赖。改依赖时同步更新锁文件。
 - 每次完成可用状态都提交 Git；较大功能先开分支；连续多次修不好时回到干净提交重来，不在烂补丁上叠。
 
+## 扫描版 PDF OCR（可选）
+
+如果扫描版 PDF 的文字字符数为 0，需要先 OCR 才能进入当前检索链路。仓库提供独立的离线预处理工具：
+
+```bash
+# 仅首次；需要 Python 3.11，约 910 MB 环境，不进入主后端
+python3.11 -m venv .venv-ocr
+.venv-ocr/bin/pip install -r tools/ocr/requirements.lock
+
+.venv-ocr/bin/python -m tools.ocr.ocr_scan \
+  "/path/to/scanned.pdf" -o /tmp/chapter.ocr.pdf \
+  --start 19 --end 30 --ocr-json /tmp/chapter.ocr.json
+```
+
+输出是保留原页图像的普通 PDF，带不可见文字层；直接上传到阅读器即可。公式/数学排版 OCR 不可靠，继续用 Snip 视觉提问。完整说明见 [`tools/ocr/README.md`](tools/ocr/README.md)。
+
 ## 已知边界
 
-- 只处理文本型 PDF；扫描版需要先 OCR，上传后会返回「没有提取到可检索文字」。
+- 主应用只直接处理文本型 PDF；扫描版可用可选的 `tools/ocr` 预处理，公式仍建议走 Snip。OCR 工具未完成的产品化项：整书分章、公式结构化。
 - 检索是 BM25 词法匹配，不是语义向量检索；高度改写的问法可能召回不足。
 - 每轮问题独立检索，不把历史回答作为对话上下文；右侧历史和 Snip 附件仅用于当前会话查看与发送。
 - 框选提问必须使用支持视觉输入的模型；框选区域本身没有独立的 `[cN]`，回答中的 `[cN]` 来自检索文字资料，截图与当页文字作为附加上下文。

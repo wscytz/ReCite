@@ -60,7 +60,7 @@ git revert <bad-sha>                    # 已经推送到远端的坏提交，�
 ./check.sh
 ```
 
-它依次执行后端 pytest、后端 `pip check`、前端 `typecheck`、前端生产构建。单独执行对应命令：
+它依次执行后端 pytest、后端 `pip check`、前端 `typecheck`、前端生产构建，以及 OCR 预处理纯函数测试（不需要 Paddle 模型）。单独执行对应命令：
 
 ```bash
 cd backend && .venv/bin/python -m pytest tests -q
@@ -109,8 +109,8 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 - 先用一个真实章节跑完整闭环：上传、勾选、提问、点角标、复制 Markdown 卡片。记下哪里卡住、多久出现一次。
 - 只有真实痛点反复出现时才升级。一次只改一个点，改完过第 3 节的回归线。
 - 已经有的不要再造：`./start.sh` 和 `./dev.sh` 已经是一键启动；PDF.js 资源本地化、双色资料类型、Snip 框选、Markdown 导出都已可用。
-- 刻意不做：混合检索（BM25 + 向量）、MinerU/OCR 解析、账号与权限、对话历史上下文、数据库、容器化。它们不是遗漏，是等真实需求。
-- 扫描版 PDF 不在范围内。先 OCR 成带文本层的 PDF 再上传。
+- 刻意不做：自动 OCR/在线文档解析、MinerU、混合检索（BM25 + 向量）、账号与权限、对话历史上下文、数据库、容器化。扫描件的离线 OCR 预处理是独立的可选工具，不是主流程常驻依赖。
+- 主流程只处理文本层 PDF；扫描版走可选的 `tools/ocr` 离线预处理（不进入 FastAPI 依赖），公式继续走 Snip。
 - 想做新功能时先写一句「它解决哪个已观察到的痛点、怎么验证」。写不出来就不做。
 
 ## 不要在没有迁移方案时动的东西
@@ -129,6 +129,7 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 | 目的 | 命令 |
 | --- | --- |
 | 全部自动检查 | `./check.sh` |
+| OCR 预处理纯函数测试 | `backend/.venv/bin/python -m pytest tools/ocr/tests -q` |
 | 后端测试 | `cd backend && .venv/bin/python -m pytest tests -q` |
 | 后端依赖一致性 | `cd backend && .venv/bin/python -m pip check` |
 | 前端类型检查 | `cd frontend && npm run typecheck` |
