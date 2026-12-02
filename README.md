@@ -62,8 +62,15 @@
 justasimple-reader/
 ├── start.sh                    # 构建前端并启动单端口生产服务
 ├── dev.sh                      # 同时启动 FastAPI 与 Vite 开发服务器
+├── check.sh                    # 最小回归门禁：测试 + 类型 + 构建
+├── CLAUDE.md                   # 底层契约与迭代纪律
+├── docs/
+│   └── MAINTENANCE.md          # 维护、回滚与手动回归手册
 ├── backend/
 │   ├── requirements.txt
+│   ├── requirements-dev.txt    # pytest 等开发依赖
+│   ├── requirements.lock       # pip freeze 的完整环境锁
+│   ├── pytest.ini              # pytest 根配置
 │   ├── .env.example
 │   ├── app/
 │   │   ├── main.py             # API、多资料聊天、SSE、静态文件服务
@@ -72,7 +79,11 @@ justasimple-reader/
 │   │   ├── llm.py              # 文本/视觉提示词与 OpenAI 兼容流式调用
 │   │   ├── schemas.py          # 请求模型（含 Snip 字段）
 │   │   └── store.py            # JSON / PDF 本地持久化与资料类型
+│   ├── tests/
+│   │   ├── fixtures/reader-smoke.pdf
+│   │   └── test_smoke.py       # bbox/BM25 冒烟回归
 │   └── data/
+│       ├── README.md           # 可重建缓存说明
 │       └── docs/               # 上传后生成，git 忽略
 │           └── <doc_id>/
 │               ├── source.pdf
@@ -122,9 +133,10 @@ justasimple-reader/
 ```bash
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements.txt
+backend/.venv/bin/pip install -r backend/requirements-dev.txt  # 跑 pytest / check.sh 时需要
 
 cd frontend
-npm install
+npm install                 # 需要严格复现时用 npm ci
 cd ..
 
 cp backend/.env.example backend/.env   # 可选：不配置也可以在前端里填写
@@ -168,6 +180,12 @@ PORT=8001 ./start.sh
 | Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` |
 
 > 框选提问会发送 `image_url` 多模态内容，需选择支持视觉输入的模型；普通文本问答无此限制。
+
+需要完全复现当前验证环境时，后端也可以直接从完整锁文件安装：
+
+```bash
+backend/.venv/bin/pip install -r backend/requirements.lock
+```
 
 留空的字段会回退到后端 `.env`：
 
@@ -273,12 +291,14 @@ data: {"type":"done"}
 ## 自检
 
 ```bash
-cd frontend
-npm run typecheck
-npm run build
+./check.sh
+```
 
-cd ../backend
-.venv/bin/python -m compileall app
+它会运行后端 pytest 冒烟、`pip check`、前端 typecheck 和生产构建。也可以分开执行：
+
+```bash
+cd backend && .venv/bin/python -m pytest tests -q
+cd ../frontend && npm run typecheck && npm run build
 ```
 
 当前实现已实际验证：
@@ -291,7 +311,17 @@ cd ../backend
 - 引用角标与高亮的蓝色 / 琥珀橙双色渲染，跨资料点击定位；
 - 复制 Markdown 卡片（问题、回答、引用文件名、页码、`> [!quote]` 原文摘录）与 Toast；
 - 流式 Markdown、跨 delta 拆分的 `[c` 片段不会闪现；
+- 后端 pytest 冒烟测试覆盖坐标归一化和固定关键词 BM25 召回；
 - TypeScript 无类型错误，生产构建通过。
+
+## 维护与回归
+
+- 底层不可破坏的约定写在 [`CLAUDE.md`](CLAUDE.md)：坐标、Chunk 结构、SSE 顺序、PDF worker、Snip 协议、资料类型配色等；后续迭代先读它。
+- 维护、Git 回滚、依赖升级和手动回归流程见 [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md)。
+- 最小回归命令为 `./check.sh`；标准测试书是 `backend/tests/fixtures/reader-smoke.pdf`。
+- `backend/data/docs/` 是可重建缓存：升级解析器后允许清空并重新导入，不要把用户 PDF 或 `source.pdf` 提交进 Git。
+- 前端由 `package-lock.json` 锁版本；后端由 `requirements.lock` 锁完整依赖。改依赖时同步更新锁文件。
+- 每次完成可用状态都提交 Git；较大功能先开分支；连续多次修不好时回到干净提交重来，不在烂补丁上叠。
 
 ## 已知边界
 
