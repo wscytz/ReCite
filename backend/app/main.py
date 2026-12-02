@@ -224,6 +224,14 @@ async def get_document_file(doc_id: str) -> FileResponse:
     )
 
 
+@app.get("/api/chunks/{chunk_id}")
+async def get_chunk(chunk_id: str) -> dict[str, Any]:
+    chunk = store.load_chunk(chunk_id)
+    if chunk is None:
+        raise HTTPException(status_code=404, detail="片段不存在。")
+    return {"chunk": chunk}
+
+
 @app.delete("/api/documents/{doc_id}")
 async def delete_document(doc_id: str) -> Response:
     try:

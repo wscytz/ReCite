@@ -77,6 +77,18 @@ def test_upload_validation(client: TestClient) -> None:
     assert upload(client, data=big).status_code == 413
 
 
+def test_chunk_endpoint_returns_locators(client: TestClient) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+    chunk_id = f"{document['id']}_p1_0"
+    response = client.get(f"/api/chunks/{chunk_id}")
+    assert response.status_code == 200
+    chunk = response.json()["chunk"]
+    assert chunk["id"] == chunk_id and chunk["page"] == 1
+    assert chunk["bboxes"] and chunk["selectors"]
+    assert client.get("/api/chunks/does-not-exist").status_code == 404
+
+
 def test_chat_streams_citations_first_and_done_last(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     document = upload(client).json()["document"]
     drain_queue()
