@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import paths
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BUSY_TIMEOUT_MS = 5_000
 
 _migrate_lock = threading.Lock()
@@ -213,6 +213,28 @@ _MIGRATIONS: list[tuple[int, str]] = [
             updated_at TEXT NOT NULL
         );
         CREATE INDEX boards_updated ON boards (updated_at DESC);
+        """,
+    ),
+    (
+        5,
+        """
+        -- Two-host audio overview. The script and timeline are durable user
+        -- data; the MP3 is a regenerable cache on disk.
+        CREATE TABLE podcasts (
+            id            TEXT PRIMARY KEY,
+            title         TEXT NOT NULL,
+            doc_ids_json  TEXT NOT NULL DEFAULT '[]',
+            focus         TEXT NOT NULL DEFAULT '',
+            status        TEXT NOT NULL DEFAULT 'queued',
+            script_json   TEXT NOT NULL DEFAULT '{}',
+            timeline_json TEXT NOT NULL DEFAULT '[]',
+            audio_path    TEXT,
+            error         TEXT,
+            duration_ms   INTEGER NOT NULL DEFAULT 0,
+            created_at    TEXT NOT NULL,
+            updated_at    TEXT NOT NULL
+        );
+        CREATE INDEX podcasts_created ON podcasts (created_at DESC);
         """,
     ),
 ]

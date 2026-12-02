@@ -89,3 +89,9 @@ class BoardCreateRequest(BaseModel):
 class BoardSaveRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     graph: dict[str, Any] = Field(default_factory=dict)
+
+
+class PodcastCreateRequest(BaseModel):
+    doc_ids: list[str] = Field(min_length=1, max_length=10)
+    title: str | None = Field(default=None, max_length=120)
+    focus: str = Field(default="", max_length=500)

@@ -37,6 +37,8 @@ from . import (
     handlers,
     jobs,
     parsers,
+    podcast,
+    podcasts,
     rerank,
     store,
     tutor,
@@ -63,6 +65,7 @@ from .schemas import (
     ChatRequest,
     DeckCreateRequest,
     DeckUpdateRequest,
+    PodcastCreateRequest,
     TutorSessionRequest,
 )
 
@@ -152,6 +155,7 @@ async def status() -> dict[str, Any]:
         "parser": {"pdf": pdf_parser, "docling": parsers.docling_pdf.available()},
         "contextual": contextual.settings().describe(),
         "rerank": rerank.describe(),
+        "podcast": podcast.describe(),
     }
 
 
@@ -332,6 +336,72 @@ async def contextual_stats() -> dict[str, Any]:
         "rerank": rerank.describe(),
         "pending_jobs": jobs.pending_count(),
     }
+
+
+# --- two-host podcasts (Phase 3) --------------------------------------------
+
+
+@app.get("/api/podcasts")
+async def list_podcasts() -> dict[str, Any]:
+    return {"podcasts": podcasts.list_podcasts()}
+
+
+@app.post("/api/podcasts", status_code=202)
+async def create_podcast(body: PodcastCreateRequest) -> dict[str, Any]:
+    description = podcast.describe()
+    if not description["available"]:
+        raise HTTPException(status_code=409, detail=str(description["reason"] or "播客生成未配置。"))
+
+    doc_ids = list(dict.fromkeys(body.doc_ids))
+    for doc_id in doc_ids:
+        document = store.load_document_safe(doc_id)
+        if document is None:
+            raise HTTPException(status_code=404, detail="所选资料不存在。")
+        if document["status"] != "ready":
+            raise HTTPException(status_code=409, detail="所选资料尚未解析完成。")
+
+    record = podcasts.create_podcast(doc_ids, title=body.title, focus=body.focus)
+    handlers.enqueue_podcast(record["id"])
+    return {"podcast": record}
+
+
+@app.get("/api/podcasts/{podcast_id}")
+async def load_podcast(podcast_id: str) -> dict[str, Any]:
+    try:
+        return {"podcast": podcasts.load_podcast(podcast_id)}
+    except podcasts.PodcastNotFound as exc:
+        raise HTTPException(status_code=404, detail="播客不存在。") from exc
+
+
+@app.post("/api/podcasts/{podcast_id}/retry", status_code=202)
+async def retry_podcast(podcast_id: str) -> dict[str, Any]:
+    description = podcast.describe()
+    if not description["available"]:
+        raise HTTPException(status_code=409, detail=str(description["reason"] or "播客生成未配置。"))
+    try:
+        record = podcasts.retry_podcast(podcast_id)
+    except podcasts.PodcastNotFound as exc:
+        raise HTTPException(status_code=404, detail="播客不存在。") from exc
+    except podcasts.PodcastError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    handlers.enqueue_podcast(podcast_id)
+    return {"podcast": record}
+
+
+@app.get("/api/podcasts/{podcast_id}/audio")
+async def podcast_audio(podcast_id: str) -> FileResponse:
+    try:
+        path = podcasts.audio_file(podcast_id)
+    except podcasts.PodcastNotFound as exc:
+        raise HTTPException(status_code=404, detail="播客音频尚未生成。") from exc
+    return FileResponse(path, media_type="audio/mpeg", filename="podcast.mp3")
+
+
+@app.delete("/api/podcasts/{podcast_id}", status_code=204)
+async def delete_podcast(podcast_id: str) -> Response:
+    if not podcasts.delete_podcast(podcast_id):
+        raise HTTPException(status_code=404, detail="播客不存在。")
+    return Response(status_code=204)
 
 
 # --- spatial whiteboards (Phase 3) ------------------------------------------

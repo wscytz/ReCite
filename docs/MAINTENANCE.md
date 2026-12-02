@@ -26,6 +26,7 @@
 | 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。 |
 | 重排 | 只在 `RERANK_BASE_URL` + `RERANK_MODEL` 都配置时启用；先召回 Top-30 再取 Top-6；超时/报错必须回退原顺序。 |
 | 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
+| 双人播客 | 脚本 JSON + OpenAI 兼容 TTS + ffmpeg；每条台词独立合成，轮换间 400ms 静音，时间轴毫秒级；音频是可重建产物，删除播客必须删音频。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -93,6 +94,8 @@ git reset --hard <good-sha>
 - [ ] 配置 `RERANK_BASE_URL` / `RERANK_MODEL` 后提一个中文问题，回答应正常；临时把重排地址改错，回答仍应正常回退。
 - [ ] 在一条带引用的回答下点「加入白板」：应生成概念卡与原文卡；拖动、连线、编辑正文后关闭再打开，内容仍在；原文卡「跳到原文」应定位到对应页并高亮。
 - [ ] 白板「自动布局」应重新排列节点；新增概念卡、切换/新建白板、删除白板都应正常，控制台无 React Flow 报错。
+- [ ] 在 `backend/.env` 配置 `TTS_MODEL`（及 TTS 服务）并确认 `ffmpeg` 可用；点顶部「播客」选资料生成一期：应出现脚本、播放器与逐句字幕；点字幕应跳转到对应秒，音频总时长应约等于各条时长加 400ms 停顿之和。
+- [ ] 删除播客后 `GET /api/podcasts` 不再列出，`backend/data/podcasts/<id>.mp3` 应被删除；脚本与时间轴在 SQLite 备份中保留。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -152,6 +155,9 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 17. **回答里出现了摘要内容 / 检索变慢**：摘要只应该在 `chunks.context` 与索引里，`llm.build_messages` 只用 `text`；若回答出现摘要，先查是否有人把 `context` 拼进了 `text`。检索变慢时检查 `RERANK_BASE_URL` 是否不可达；正常应回退且不报错。
 18. **白板保存失败（422）**：后端会拒绝空文本节点、重复节点 id、指向不存在节点的连线、超过 200/400 上限或非有限坐标。检查浏览器控制台的请求体与 `detail`，不要放宽校验来掩盖前端 bug。
 19. **白板打开空白 / 自动布局没反应**：先确认 `GET /api/boards/{id}` 返回的 `graph.nodes` 非空；自动布局依赖 `elkjs` 懒加载 chunk，构建后应存在 `elk.bundled-*.js`。控制台如出现 CSP 拦截，检查 `worker-src` 是否仍包含 `blob:`。
+20. **播客一直排队 / 生成失败**：`GET /api/podcasts/{id}` 的 `status` / `error` 有原因；确认 `TTS_MODEL` 与 `TTS_BASE_URL` / `TTS_API_KEY`、`ffmpeg` / `ffprobe` 都存在。脚本解析失败时先看模型是否只输出了 JSON；服务会先尝试围栏、JSON 截取与 `A：/B：` 行式降级。
+21. **播客字幕与音频不同步**：时间轴来自每条 WAV 的实际帧数，轮换间固定 400ms；如果改了 `PAUSE_MS`，旧播客的时间轴不会自动迁移，需要重新生成。播放器只按 `audio.currentTime` 高亮，不要用 setTimeout 自己数。
+22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
 
 ## 不要在没有迁移方案时动的东西
 

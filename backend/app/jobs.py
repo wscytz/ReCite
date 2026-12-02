@@ -27,6 +27,7 @@ class Job:
     attempts: int
     max_attempts: int
     checkpoint: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
 
 
 class JobFailed(Exception):
@@ -53,6 +54,7 @@ def _job_from_row(row: Any) -> Job:
         attempts=int(row["attempts"]),
         max_attempts=int(row["max_attempts"]),
         checkpoint=_loads(row["checkpoint_json"]),
+        error=row["error"],
     )
 
 

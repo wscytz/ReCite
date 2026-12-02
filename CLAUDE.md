@@ -204,6 +204,16 @@ citations → delta* → (error?) → done
 - 前端用 `@xyflow/react` 渲染，白板对话框按需懒加载，避免进入主包；白板内容是用户输入，禁止用 `dangerouslySetInnerHTML`。
 - 白板标题与图 JSON 存 SQLite，不写 `localStorage`；`localStorage` 仍只放 API 配置与上次展示文档。
 
+### 15. 多角色播客（Phase 3）
+
+- 播客生成只在 Worker 里跑：脚本由后端 `.env` 的 `OPENAI_*` 生成，TTS 由 `TTS_*` 配置调用（缺省沿用 `OPENAI_BASE_URL` / `OPENAI_API_KEY`）；API Key 不写进 job payload、数据库或前端字段。
+- 脚本 JSON 固定为 `{"title":"...","turns":[{"speaker":"A"|"B","text":"..."}]}`；`turns` 为 4–60 条，单条不超过 800 字。解析必须先剥代码围栏，再尝试整体 JSON、首个平衡花括号对象、`A：/B：` 行式降级；全部失败要给出可读错误，**禁止**伪造脚本。
+- TTS 走 OpenAI 兼容的 `POST /audio/speech`（`model`、`input`、`voice`、`response_format`）；两个说话人用 `TTS_VOICE_A` / `TTS_VOICE_B`。没有 TTS 配置或 ffmpeg 时接口返回清晰原因，不产生调用。
+- 音频拼接固定为：每条台词解码为 44.1kHz 单声道 WAV，说话人轮换之间插入 400ms 静音，最后用 ffmpeg 做响度归一化并编码 MP3；**禁止**把不同采样率直接硬拼。
+- `podcasts.timeline_json` 保存每条的 `start_ms` / `end_ms`；停顿不计入任何一条台词的区间。前端字幕高亮必须由 `audio.currentTime` 驱动，点击字幕定位，不自动播放。
+- 音频写到 `backend/data/podcasts/<podcast_id>.mp3`，属于可重建产物；`app.db` 里的脚本与时间轴随备份保存，音频不强制进备份。删除播客必须同时删除音频文件。
+- 播客接口只读写 `podcasts` 与音频文件；不得读写检索索引、文档状态、卡片或复习日志，也不得在读取时调用模型。
+
 ## 迭代纪律
 
 - 只修改当前任务严格需要的文件；加后端逻辑时不要顺手重写不相关 UI。

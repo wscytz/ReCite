@@ -118,6 +118,48 @@ export interface RerankStatus {
   reason: string | null
 }
 
+export interface PodcastStatusInfo {
+  available: boolean
+  reason: string | null
+  tts_model: string | null
+  voices: string[]
+  ffmpeg: boolean
+  pause_ms: number
+}
+
+export type PodcastStatus = 'queued' | 'generating' | 'ready' | 'failed'
+
+export interface PodcastTurn {
+  index: number
+  speaker: 'A' | 'B'
+  text: string
+  start_ms: number
+  end_ms: number
+}
+
+export interface PodcastSummary {
+  id: string
+  title: string
+  doc_ids: string[]
+  focus: string
+  status: PodcastStatus
+  error: string | null
+  duration_ms: number
+  audio_available: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface PodcastScript {
+  title?: string
+  turns?: Array<{ speaker: 'A' | 'B'; text: string }>
+}
+
+export interface PodcastDetail extends PodcastSummary {
+  script: PodcastScript
+  timeline: PodcastTurn[]
+}
+
 export interface ContextualStats extends ContextualSettings {  documents: {
     total: number
     none: number
@@ -145,6 +187,7 @@ export interface ServerStatus {
   parser: { pdf: string; docling: boolean }
   contextual: ContextualSettings
   rerank: RerankStatus
+  podcast: PodcastStatusInfo
 }
 
 export interface TextQuoteSelector {

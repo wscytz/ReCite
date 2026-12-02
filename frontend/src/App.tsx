@@ -26,6 +26,9 @@ const EpubViewer = lazy(() =>
 const BoardDialog = lazy(() =>
   import('./components/BoardDialog').then((module) => ({ default: module.BoardDialog })),
 )
+const PodcastDialog = lazy(() =>
+  import('./components/PodcastDialog').then((module) => ({ default: module.PodcastDialog })),
+)
 import { SettingsDialog } from './components/SettingsDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
@@ -63,6 +66,7 @@ export default function App() {
   const [reviewBadge, setReviewBadge] = useState(0)
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardSeed, setBoardSeed] = useState<BoardSeed | null>(null)
+  const [podcastOpen, setPodcastOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -359,6 +363,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenReview={() => setReviewOpen(true)}
         onOpenBoard={handleOpenBoard}
+        onOpenPodcast={() => setPodcastOpen(true)}
         reviewBadge={reviewBadge}
       />
 
@@ -487,6 +492,16 @@ export default function App() {
             }}
             onSeedConsumed={() => setBoardSeed(null)}
             onJump={handleJump}
+          />
+        </Suspense>
+      ) : null}
+
+      {podcastOpen ? (
+        <Suspense fallback={null}>
+          <PodcastDialog
+            open
+            documents={documents}
+            onClose={() => setPodcastOpen(false)}
           />
         </Suspense>
       ) : null}

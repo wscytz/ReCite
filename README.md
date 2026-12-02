@@ -10,6 +10,7 @@
 - **上下文检索（Phase 3 起步）**：可选地在索引阶段为每个片段生成一段背景摘要，与正文分开存储；摘要只进入全文索引与向量，不会进入回答提示词。摘要按「文档 + 片段文本哈希」缓存，重解析后文本未变的片段直接复用；前端「API 设置」里能看到就绪比例与提供方回报的缓存命中率。
 - **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
 - **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
+- **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
 - **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
 - **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
@@ -73,6 +74,14 @@
 - 右侧检查器编辑节点标题与正文；原文卡显示资料名与页码，可「跳到原文」复用引用高亮链路。
 - 「自动布局」用 elkjs 分层排列；改动 700ms 后自动保存，也可手动保存。白板与节点存 SQLite，刷新页面后仍在。
 - 顶部「白板」可随时打开最近编辑的白板；支持新建、切换与删除，单板上限 200 节点 / 400 连线。
+
+### 双人播客
+
+- 顶部「播客」选择最多 10 份已解析资料，可填标题与本期重点；生成任务进入 Worker 队列。
+- 脚本由模型写成「核心悬念 → 直觉类比 → 关键论据 → 常见误区 → 收束」的双人对谈 JSON；解析失败会先尝试去围栏 / 截取 JSON / `A：`、`B：` 行式降级，再失败才报错，不会伪造脚本。
+- 逐条调用 OpenAI 兼容的 `/audio/speech` 合成两位主持人的语音；每条解码为 44.1kHz 单声道，说话人之间插入 400ms 停顿，最后做响度归一化并编码 MP3。
+- 每句台词保存毫秒级 `start_ms` / `end_ms`；播放器字幕随 `audio.currentTime` 高亮，点字幕定位但不自动播放。
+- 脚本与时间轴存 SQLite，音频在 `backend/data/podcasts/` 可重新生成；删除播客会同时删除音频。
 
 ### 深学与复习
 
@@ -170,6 +179,7 @@
 | 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
 | 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
 | 空间白板 | React Flow（@xyflow/react）+ elkjs 自动布局；图 JSON 存 SQLite，按需懒加载 |
+| 双人播客 | 脚本 JSON + OpenAI 兼容 TTS（`/audio/speech`）+ ffmpeg 拼接 / 响度归一化；逐句毫秒时间轴 |
 | 外部集成 | MCP 2.3（stdio）：检索、原文、卡片与薄弱点工具 |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
@@ -203,6 +213,8 @@ justasimple-reader/
 │       ├── tutor.py            # 苏格拉底状态机与控制行剥离
 │       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
 │       ├── boards.py           # 空间白板图校验与存取
+│       ├── podcast.py          # 播客脚本解析、TTS 与 ffmpeg 音频流水线
+│       ├── podcasts.py         # 播客持久化与 Worker 生成编排
 │       ├── export.py           # 备份 zip 与卡片 Markdown 导出
 │       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片）
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
@@ -222,6 +234,7 @@ justasimple-reader/
 │   │   │   ├── QuizCard.tsx
 │   │   │   ├── ReviewDialog.tsx # 待审收件箱、今日复习、考期与准备度
 │   │   │   ├── BoardDialog.tsx  # React Flow + ELK 空间白板（按需懒加载）
+│   │   │   ├── PodcastDialog.tsx # 双人播客生成、播放与字幕同步（按需懒加载）
 │   │   │   ├── DocumentLibrary.tsx
 │   │   │   └── ...
 │   │   └── foliate-js.d.ts
@@ -299,6 +312,15 @@ RERANK_BASE_URL=             # 例：https://api.jina.ai/v1
 RERANK_API_KEY=
 RERANK_MODEL=                # 例：jina-reranker-v3
 
+# 双人播客：TTS_MODEL 是开关；缺省沿用 OPENAI_BASE_URL / OPENAI_API_KEY。
+# 需要本机安装 ffmpeg 与 ffprobe。
+TTS_MODEL=                   # 例：qwen3-tts-flash / tts-1 / kokoro
+TTS_BASE_URL=                # 留空沿用 OPENAI_BASE_URL
+TTS_API_KEY=                 # 留空沿用 OPENAI_API_KEY
+TTS_VOICE_A=alloy
+TTS_VOICE_B=verse
+TTS_FORMAT=mp3
+
 # PDF 解析通道：auto（装了 Docling 就用）/ docling / pymupdf
 PDF_PARSER=auto
 # 公式转 LaTeX：默认关闭（额外 ~600MB 模型，实测慢约 12 倍）
@@ -349,6 +371,12 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/boards/{id}` | 读取白板图 JSON |
 | `PUT /api/boards/{id}` | 校验并保存白板标题与图 JSON |
 | `DELETE /api/boards/{id}` | 删除白板 |
+| `GET /api/podcasts` | 播客列表（状态、时长、可用音频） |
+| `POST /api/podcasts` | 为所选资料排队生成双人播客（202） |
+| `GET /api/podcasts/{id}` | 播客脚本、逐句时间轴与状态 |
+| `POST /api/podcasts/{id}/retry` | 重新生成失败的播客（202） |
+| `GET /api/podcasts/{id}/audio` | 播放 / 下载 MP3 |
+| `DELETE /api/podcasts/{id}` | 删除播客与音频文件 |
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
 | `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
@@ -409,7 +437,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、白板图校验与 CRUD、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签、回答到白板的节点生成。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、白板图校验与 CRUD、播客脚本降级解析与时间轴、音频拼接与 API、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签、回答到白板的节点生成、播客字幕时间轴。
 
 ## 已知边界
 
@@ -425,6 +453,8 @@ data: {"type":"done"}
 - 上下文检索默认关闭；大文档按 4.8 万字符窗口生成，单份资料默认最多 2000 个片段。开启前请估算模型费用，`GET /api/contextual/stats` 只统计提供方回报的 token 与缓存 token，不做估算。
 - 重排器是可选外部服务；未配置时不产生任何重排请求，配置后只发送问题与候选片段文本，不发送本地路径或 API Key（Key 只放在请求头）。
 - 白板图由浏览器生成与编辑，后端只做形状校验（节点/边上限、坐标有限、边端点存在）后存 SQLite；白板不会触发模型调用或索引写入。单板默认上限 200 个节点、400 条连线、节点文本 2000 字。
+- 播客的脚本与 TTS 都由后端 `.env` 配置生成，不读取浏览器 API 设置，也不把 Key 写入任务载荷或数据库。音频写入 `backend/data/podcasts/`，属于可重建产物；脚本、时间轴与元数据随 SQLite 备份，音频不强制进备份。
+- 播客脚本可能包含模型错误；它只用于生成音频与字幕，不会写回资料或卡片。TTS 与 ffmpeg 未配置时接口直接返回原因，不产生半成品。
 - 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
 - 学习统计是全库口径；复习队列与准备度跟随所选牌组。删除牌组前必须先移走或删除其中的卡片。
 - MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
@@ -461,4 +491,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排与 React Flow 空间白板已落地；后续按路线图推进：播客概览、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；后续按路线图推进：GPU 解析通道与网页抓取、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。

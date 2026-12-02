@@ -14,6 +14,8 @@ import type {
   DocumentDetail,
   DocumentMeta,
   MaterialKind,
+  PodcastDetail,
+  PodcastSummary,
   ReviewCard,
   ReviewStats,
   ReviewSummary,
@@ -158,8 +160,66 @@ export async function runContextual(): Promise<{ queued: number; document_ids: s
   return (await response.json()) as { queued: number; document_ids: string[] }
 }
 
-export async function listBoards(): Promise<BoardSummary[]> {
-  const response = await fetch(`${API_BASE}/api/boards`)
+export function podcastAudioUrl(podcastId: string): string {
+  return `${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}/audio`
+}
+
+export async function listPodcasts(): Promise<PodcastSummary[]> {
+  const response = await fetch(`${API_BASE}/api/podcasts`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcasts: PodcastSummary[] }
+  return body.podcasts
+}
+
+export async function createPodcast(input: {
+  doc_ids: string[]
+  title?: string
+  focus?: string
+}): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function loadPodcast(podcastId: string): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function retryPodcast(podcastId: string): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}/retry`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function deletePodcast(podcastId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function listBoards(): Promise<BoardSummary[]> {  const response = await fetch(`${API_BASE}/api/boards`)
   if (!response.ok) {
     throw new ApiError(await extractError(response), response.status)
   }

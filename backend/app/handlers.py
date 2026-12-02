@@ -14,7 +14,7 @@ import logging
 import time
 from typing import Any
 
-from . import contextual, db, embeddings, index, jobs, parsers, store
+from . import contextual, db, embeddings, index, jobs, parsers, podcasts, store
 from .jobs import Job, JobFailed
 from .llm import safe_error_message
 
@@ -25,7 +25,7 @@ EMPTY_EPUB_HINT = "EPUB 中没有可提取的文字章节。"
 
 # Parsing an intact file rarely succeeds on a second try; talking to an
 # embedding provider or writing the index can.
-MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3, "contextualize": 2}
+MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3, "contextualize": 2, "podcast": 1}
 
 
 def enqueue_parse(doc_id: str, *, force: bool = False) -> str:
@@ -50,6 +50,15 @@ def enqueue_contextualize(doc_id: str) -> str:
         {"doc_id": doc_id},
         dedupe_key=f"contextualize:{doc_id}",
         max_attempts=MAX_ATTEMPTS["contextualize"],
+    )
+
+
+def enqueue_podcast(podcast_id: str) -> str:
+    return jobs.enqueue(
+        "podcast",
+        {"podcast_id": podcast_id},
+        dedupe_key=f"podcast:{podcast_id}",
+        max_attempts=MAX_ATTEMPTS["podcast"],
     )
 
 
@@ -324,6 +333,22 @@ async def _generate_contexts(
         await asyncio.gather(*(one(chunk) for chunk in pending[start : start + contextual.CONCURRENCY]))
 
 
+# --- podcast ----------------------------------------------------------------
+
+
+def handle_podcast(job: Job, report) -> None:
+    podcast_id = str(job.payload.get("podcast_id") or "")
+    try:
+        podcasts.generate(podcast_id, report)
+    except podcasts.PodcastNotFound as exc:
+        raise JobFailed("这期播客已被移除。", retryable=False) from exc
+    except podcasts.PodcastError as exc:
+        raise JobFailed(str(exc), retryable=False) from exc
+    except Exception as exc:
+        logger.exception("Podcast %s crashed", podcast_id)
+        raise JobFailed(f"播客生成失败：{exc.__class__.__name__}", retryable=False) from exc
+
+
 # --- reindex / unindex ------------------------------------------------------
 
 
@@ -357,6 +382,7 @@ HANDLERS = {
     "reindex": handle_reindex,
     "unindex": handle_unindex,
     "contextualize": handle_contextualize,
+    "podcast": handle_podcast,
 }
 
 
