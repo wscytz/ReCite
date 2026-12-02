@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { Loader2, X } from 'lucide-react'
-import { listDocuments, uploadDocument } from './lib/api'
+import {
+  deleteDocument,
+  fetchStatus,
+  listDocuments,
+  reparseDocument,
+  uploadDocument,
+} from './lib/api'
 import {
   loadApiSettings,
   loadLastDocumentId,
@@ -10,6 +16,11 @@ import {
 } from './lib/settings'
 import { ChatPanel } from './components/ChatPanel'
 import { PdfViewer } from './components/PdfViewer'
+
+// The EPUB engine (foliate-js + zip) loads only for EPUB documents.
+const EpubViewer = lazy(() =>
+  import('./components/EpubViewer').then((module) => ({ default: module.EpubViewer })),
+)
 import { SettingsDialog } from './components/SettingsDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
@@ -36,6 +47,7 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [workerAlive, setWorkerAlive] = useState(true)
   const [highlight, setHighlight] = useState<HighlightTarget | null>(null)
   const [snip, setSnip] = useState<SnipAttachment | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -82,6 +94,58 @@ export default function App() {
     }
   }, [])
 
+  const hasPending = documents.some((document) =>
+    ['queued', 'parsing', 'indexing'].includes(document.status),
+  )
+
+  useEffect(() => {
+    let cancelled = false
+
+    const refresh = async () => {
+      try {
+        const [availableDocuments, status] = await Promise.all([listDocuments(), fetchStatus()])
+        if (cancelled) {
+          return
+        }
+        setDocuments(availableDocuments)
+        setWorkerAlive(status.worker_alive)
+        setSelectedDocumentIds((current) => {
+          const next = new Set(
+            [...current].filter((id) => availableDocuments.some((document) => document.id === id)),
+          )
+          // Newly imported documents start selected, as on first load.
+          if (next.size === 0) {
+            for (const document of availableDocuments) {
+              if (document.status === 'ready') {
+                next.add(document.id)
+              }
+            }
+          }
+          return next
+        })
+        setActiveDocumentId((current) => {
+          if (current && availableDocuments.some((document) => document.id === current)) {
+            return current
+          }
+          return availableDocuments[0]?.id ?? null
+        })
+      } catch {
+        if (!cancelled) {
+          setWorkerAlive(false)
+        }
+      }
+    }
+
+    const interval = window.setInterval(() => {
+      void refresh()
+    }, hasPending ? 1500 : 5000)
+    void refresh()
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [hasPending])
+
   const openFilePicker = (kind: MaterialKind = 'textbook') => {
     if (busy) {
       return
@@ -99,10 +163,14 @@ export default function App() {
     setUploadError(null)
     setNotice(null)
 
-    const looksLikePdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-    if (!looksLikePdf) {
-      const message = '请选择 PDF 文件。'
+    const lowerName = file.name.toLowerCase()
+    const looksSupported =
+      file.type === 'application/pdf' ||
+      file.type === 'application/epub+zip' ||
+      lowerName.endsWith('.pdf') ||
+      lowerName.endsWith('.epub')
+    if (!looksSupported) {
+      const message = '请选择 PDF 或 EPUB 文件。'
       if (activeDocument) {
         setNotice(message)
       } else {
@@ -112,7 +180,7 @@ export default function App() {
     }
 
     if (file.size > MAX_FILE_BYTES) {
-      const message = 'PDF 不能超过 60 MB。'
+      const message = '文件不能超过 60 MB。'
       if (activeDocument) {
         setNotice(message)
       } else {
@@ -205,6 +273,35 @@ export default function App() {
     [documents],
   )
 
+  const handleDeleteDocument = useCallback(
+    async (docId: string) => {
+      try {
+        await deleteDocument(docId)
+        setDocuments((current) => current.filter((document) => document.id !== docId))
+        setSelectedDocumentIds((current) => {
+          const next = new Set(current)
+          next.delete(docId)
+          return next
+        })
+        setActiveDocumentId((current) => (current === docId ? null : current))
+      } catch (error) {
+        setNotice(error instanceof Error && error.message ? error.message : '删除失败，请重试。')
+      }
+    },
+    [],
+  )
+
+  const handleReparseDocument = useCallback(async (docId: string) => {
+    try {
+      const meta = await reparseDocument(docId)
+      setDocuments((current) =>
+        current.map((document) => (document.id === docId ? meta : document)),
+      )
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? error.message : '重新解析失败。')
+    }
+  }, [])
+
   const handleSnip = useCallback((attachment: SnipAttachment) => {
     setSnip(attachment)
   }, [])
@@ -216,6 +313,15 @@ export default function App() {
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-paper">
       <TopBar onOpenSettings={() => setSettingsOpen(true)} />
+
+      {!workerAlive ? (
+        <div
+          role="status"
+          className="shrink-0 border-b border-[#EBD9C4] bg-[#FFFBF3] px-4 py-2 text-[12px] leading-5 text-[#8A5B18]"
+        >
+          解析 Worker 未运行：上传的资料不会开始解析。请用 ./start.sh 或 ./dev.sh 启动。
+        </div>
+      ) : null}
 
       {notice ? (
         <div
@@ -242,18 +348,45 @@ export default function App() {
       ) : activeDocument ? (
         <main className="flex min-h-0 flex-1">
           <section className="flex min-w-0 flex-1 flex-col border-r border-line bg-[#F2F2EF]">
-            <PdfViewer
-              document={activeDocument}
-              documents={documents}
-              selectedDocumentIds={selectedDocumentIds}
-              busy={busy}
-              highlight={highlight}
-              onSelectDocument={handleSelectDocument}
-              onToggleDocument={handleToggleDocument}
-              onRequestAdd={openFilePicker}
-              onSnip={handleSnip}
-              onNotice={setNotice}
-            />
+            {activeDocument.format === 'epub' ? (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2.5">
+                    <Loader2 size={18} className="animate-spin text-[#8B8B86]" aria-hidden="true" />
+                    <span className="text-[12.5px] text-muted">正在加载 EPUB 阅读器…</span>
+                  </div>
+                }
+              >
+                <EpubViewer
+                  document={activeDocument}
+                  documents={documents}
+                  selectedDocumentIds={selectedDocumentIds}
+                  busy={busy}
+                  highlight={highlight}
+                  onSelectDocument={handleSelectDocument}
+                  onToggleDocument={handleToggleDocument}
+                  onRequestAdd={openFilePicker}
+                  onNotice={setNotice}
+                  onDeleteDocument={handleDeleteDocument}
+                  onReparseDocument={handleReparseDocument}
+                />
+              </Suspense>
+            ) : (
+              <PdfViewer
+                document={activeDocument}
+                documents={documents}
+                selectedDocumentIds={selectedDocumentIds}
+                busy={busy}
+                highlight={highlight}
+                onSelectDocument={handleSelectDocument}
+                onToggleDocument={handleToggleDocument}
+                onRequestAdd={openFilePicker}
+                onSnip={handleSnip}
+                onNotice={setNotice}
+                onDeleteDocument={handleDeleteDocument}
+                onReparseDocument={handleReparseDocument}
+              />
+            )}
           </section>
           <aside className="flex w-[38%] min-w-[360px] max-w-[520px] shrink-0 flex-col bg-white">
             <ChatPanel
@@ -281,7 +414,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept="application/pdf,.pdf,application/epub+zip,.epub"
         className="hidden"
         onChange={handleFileInput}
       />

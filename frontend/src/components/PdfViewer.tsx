@@ -48,6 +48,8 @@ interface PdfViewerProps {
   onRequestAdd: (kind: MaterialKind) => void
   onSnip: (attachment: SnipAttachment) => void
   onNotice: (message: string) => void
+  onDeleteDocument: (docId: string) => void
+  onReparseDocument: (docId: string) => void
 }
 
 interface PageSize {
@@ -83,6 +85,8 @@ export function PdfViewer({
   onRequestAdd,
   onSnip,
   onNotice,
+  onDeleteDocument,
+  onReparseDocument,
 }: PdfViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const pageRefs = useRef(new Map<number, HTMLDivElement>())
@@ -481,6 +485,8 @@ export function PdfViewer({
             onSelectDocument={onSelectDocument}
             onToggleDocument={onToggleDocument}
             onRequestAdd={onRequestAdd}
+            onDeleteDocument={onDeleteDocument}
+            onReparseDocument={onReparseDocument}
           />
         </div>
 
@@ -881,6 +887,13 @@ function PageCanvas({
     return () => {
       cancelled = true
       renderTask?.cancel()
+      // Drop the backing bitmap now instead of waiting for the GC: a long
+      // document must not accumulate one canvas per visited page.
+      const element = canvasRef.current
+      if (element) {
+        element.width = 0
+        element.height = 0
+      }
     }
   }, [pdf, pageNumber, displayWidth, displayHeight])
 

@@ -62,10 +62,11 @@ export function UploadScreen({
     <main className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-12">
       <div className="w-full max-w-[560px]">
         <h1 className="text-[30px] font-semibold tracking-[-0.035em] text-ink">
-          上传一份 PDF
+          上传一份 PDF 或 EPUB
         </h1>
         <p className="mt-3 max-w-[500px] text-[13.5px] leading-6 text-muted">
           在原文旁提问，回答会标注来源。悬停角标预览原文，点击定位对应段落。
+          上传后由后台解析，解析完成前不会参与问答。
         </p>
 
         <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
@@ -136,10 +137,10 @@ export function UploadScreen({
                 aria-hidden="true"
               />
               <span className="mt-4 text-[13.5px] font-medium text-ink" role="status">
-                正在上传并解析 PDF…
+                正在上传…
               </span>
               <span className="mt-1.5 text-[12px] text-muted">
-                处理时间取决于文档页数
+                解析在后台进行，可以先浏览原文
               </span>
             </>
           ) : (
@@ -148,21 +149,21 @@ export function UploadScreen({
                 <Upload size={18} strokeWidth={1.8} aria-hidden="true" />
               </span>
               <span className="mt-4 text-[13.5px] font-medium text-ink">
-                拖入 PDF，或点击选择文件
+                拖入 PDF 或 EPUB，或点击选择文件
               </span>
               <span className="mt-1.5 text-[12px] text-muted">
-                上传后自动建立可检索索引
+                上传后自动排队解析并建立检索索引
               </span>
             </>
           )}
         </button>
 
         <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-[#6F6F6A]">
-          <span>仅支持 PDF</span>
+          <span>支持 PDF / EPUB</span>
           <span aria-hidden="true">·</span>
           <span>最大 60 MB</span>
           <span aria-hidden="true">·</span>
-          <span>扫描版需先 OCR</span>
+          <span>扫描版 PDF 需先 OCR</span>
           <span aria-hidden="true">·</span>
           <span>可随后添加更多资料</span>
         </div>

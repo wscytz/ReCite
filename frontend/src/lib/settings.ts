@@ -7,6 +7,7 @@ export const EMPTY_API_SETTINGS: ApiSettings = {
   baseUrl: '',
   apiKey: '',
   model: '',
+  lightModel: '',
 }
 
 export function loadApiSettings(): ApiSettings {
@@ -24,6 +25,7 @@ export function loadApiSettings(): ApiSettings {
       baseUrl: typeof values.baseUrl === 'string' ? values.baseUrl : '',
       apiKey: typeof values.apiKey === 'string' ? values.apiKey : '',
       model: typeof values.model === 'string' ? values.model : '',
+      lightModel: typeof values.lightModel === 'string' ? values.lightModel : '',
     }
   } catch {
     return { ...EMPTY_API_SETTINGS }

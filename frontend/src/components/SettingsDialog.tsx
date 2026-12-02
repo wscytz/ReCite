@@ -17,6 +17,7 @@ export function SettingsDialog({ initial, onSave, onClose }: SettingsDialogProps
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl)
   const [apiKey, setApiKey] = useState(initial.apiKey)
   const [model, setModel] = useState(initial.model)
+  const [lightModel, setLightModel] = useState(initial.lightModel)
   const [showKey, setShowKey] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -84,6 +85,7 @@ export function SettingsDialog({ initial, onSave, onClose }: SettingsDialogProps
       baseUrl: trimmedBaseUrl,
       apiKey: apiKey.trim(),
       model: model.trim(),
+      lightModel: lightModel.trim(),
     })
   }
 
@@ -216,6 +218,31 @@ export function SettingsDialog({ initial, onSave, onClose }: SettingsDialogProps
                 placeholder="gpt-4o-mini"
                 className={`${FIELD_CLASS} font-mono`}
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-light-model"
+                className="mb-1.5 block text-[12px] font-medium text-[#3D3D3D]"
+              >
+                轻量模型（可选）
+              </label>
+              <input
+                id="settings-light-model"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={lightModel}
+                onChange={(event) => {
+                  setLightModel(event.target.value)
+                  setError(null)
+                }}
+                placeholder="留空则与 Model 相同"
+                className={`${FIELD_CLASS} font-mono`}
+              />
+              <p className="mt-1.5 text-[11px] leading-4 text-[#6F6F6A]">
+                只用于图表语法自动修复这类后台小任务，和主模型共用 Base URL 与 Key。
+              </p>
             </div>
 
             {error ? (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Loader2, Plus } from 'lucide-react'
+import { AlertCircle, ChevronDown, Loader2, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
 import type { DocumentMeta, MaterialKind } from '../types'
 
@@ -11,7 +11,11 @@ interface DocumentLibraryProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onDeleteDocument?: (docId: string) => void
+  onReparseDocument?: (docId: string) => void
 }
+
+const PENDING_STATUSES = new Set(['queued', 'parsing', 'indexing'])
 
 export function DocumentLibrary({
   activeDocument,
@@ -21,8 +25,11 @@ export function DocumentLibrary({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onDeleteDocument,
+  onReparseDocument,
 }: DocumentLibraryProps) {
   const [open, setOpen] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const activeMeta = MATERIAL_META[activeDocument.kind] ?? MATERIAL_META.textbook
   const selectedCount = documents.reduce(
@@ -33,6 +40,7 @@ export function DocumentLibrary({
 
   useEffect(() => {
     setOpen(false)
+    setPendingDelete(null)
   }, [activeDocument.id])
 
   useEffect(() => {
@@ -43,11 +51,13 @@ export function DocumentLibrary({
     const handlePointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) {
         setOpen(false)
+        setPendingDelete(null)
       }
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false)
+        setPendingDelete(null)
       }
     }
 
@@ -58,6 +68,14 @@ export function DocumentLibrary({
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [open])
+
+  useEffect(() => {
+    if (!pendingDelete) {
+      return
+    }
+    const timer = window.setTimeout(() => setPendingDelete(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [pendingDelete])
 
   const addDocument = (kind: MaterialKind) => {
     setOpen(false)
@@ -92,6 +110,12 @@ export function DocumentLibrary({
         >
           {activeMeta.shortLabel}
         </span>
+        {PENDING_STATUSES.has(activeDocument.status) ? (
+          <span className="shrink-0 font-mono text-[9.5px] text-[#8A5B18]">解析中</span>
+        ) : null}
+        {activeDocument.status === 'failed' ? (
+          <span className="shrink-0 font-mono text-[9.5px] text-[#9B2C2C]">解析失败</span>
+        ) : null}
         <ChevronDown
           size={12}
           className={`shrink-0 text-[#9A9A95] transition-transform ${open ? 'rotate-180' : ''}`}
@@ -103,7 +127,7 @@ export function DocumentLibrary({
         <div
           role="dialog"
           aria-label="资料库"
-          className="menu-enter absolute left-0 top-[calc(100%+7px)] z-50 w-[372px] max-w-[calc(100vw-32px)] overflow-hidden rounded-lg border border-[#DDDDD8] bg-white shadow-[0_18px_54px_rgba(20,20,20,0.16)]"
+          className="menu-enter absolute left-0 top-[calc(100%+7px)] z-50 w-[420px] max-w-[calc(100vw-32px)] overflow-hidden rounded-lg border border-[#DDDDD8] bg-white shadow-[0_18px_54px_rgba(20,20,20,0.16)]"
         >
           <div className="flex items-center justify-between px-3.5 pb-2 pt-3">
             <span className="text-[12px] font-semibold text-ink">资料库</span>
@@ -112,7 +136,7 @@ export function DocumentLibrary({
             </span>
           </div>
 
-          <div className="max-h-[318px] overflow-y-auto px-2 pb-2">
+          <div className="max-h-[360px] overflow-y-auto px-2 pb-2">
             {MATERIAL_KIND_OPTIONS.map((kind) => {
               const group = documents.filter((document) => document.kind === kind)
               if (group.length === 0) {
@@ -138,6 +162,8 @@ export function DocumentLibrary({
                   {group.map((document) => {
                     const active = document.id === activeDocument.id
                     const selected = selectedDocumentIds.has(document.id)
+                    const pending = PENDING_STATUSES.has(document.status)
+                    const failed = document.status === 'failed'
                     return (
                       <div
                         key={document.id}
@@ -155,10 +181,11 @@ export function DocumentLibrary({
                         <input
                           type="checkbox"
                           checked={selected}
+                          disabled={document.status !== 'ready'}
                           onChange={() => onToggleDocument(document.id)}
                           aria-label={`将 ${document.name} 纳入问答检索`}
                           style={{ accentColor: meta.color }}
-                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded-[3px]"
+                          className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded-[3px] disabled:cursor-not-allowed disabled:opacity-40"
                         />
                         <button
                           type="button"
@@ -168,19 +195,83 @@ export function DocumentLibrary({
                           }}
                           aria-current={active ? 'true' : undefined}
                           className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
-                          title={document.name}
+                          title={failed && document.error ? document.error : document.name}
                         >
-                          <span
-                            className={`truncate text-[11.5px] ${
-                              active ? 'font-medium text-ink' : 'text-[#454540]'
-                            }`}
-                          >
-                            {document.name}
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`truncate text-[11.5px] ${
+                                active ? 'font-medium text-ink' : 'text-[#454540]'
+                              }`}
+                            >
+                              {document.name}
+                            </span>
+                            <span className="shrink-0 rounded border border-line px-1 font-mono text-[8.5px] uppercase text-[#8C8C87]">
+                              {document.format}
+                            </span>
                           </span>
-                          <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[#8C8C87]">
-                            {document.pages} 页
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[9.5px] tabular-nums text-[#8C8C87]">
+                            {pending ? (
+                              <span className="inline-flex items-center gap-1 text-[#8A5B18]">
+                                <Loader2 size={9} className="animate-spin" aria-hidden="true" />
+                                解析中
+                              </span>
+                            ) : null}
+                            {failed ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-[#9B2C2C]"
+                                title={document.error ?? undefined}
+                              >
+                                <AlertCircle size={9} aria-hidden="true" />
+                                失败
+                              </span>
+                            ) : null}
+                            {document.status === 'ready' ? `${document.pages} 页` : null}
                           </span>
                         </button>
+
+                        {failed && onReparseDocument ? (
+                          <button
+                            type="button"
+                            onClick={() => onReparseDocument(document.id)}
+                            aria-label={`重新解析 ${document.name}`}
+                            title="重新解析"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#8A5B18] transition-colors hover:bg-[#F7F1E6]"
+                          >
+                            <RotateCw size={11} aria-hidden="true" />
+                          </button>
+                        ) : null}
+
+                        {onDeleteDocument ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (pendingDelete === document.id) {
+                                setPendingDelete(null)
+                                onDeleteDocument(document.id)
+                              } else {
+                                setPendingDelete(document.id)
+                              }
+                            }}
+                            aria-label={
+                              pendingDelete === document.id
+                                ? `确认删除 ${document.name}`
+                                : `删除 ${document.name}`
+                            }
+                            title={
+                              pendingDelete === document.id
+                                ? '再次点击确认删除（原始文件也会删除）'
+                                : '删除资料'
+                            }
+                            className={`flex h-6 shrink-0 items-center justify-center rounded transition-colors ${
+                              pendingDelete === document.id
+                                ? 'gap-1 bg-[#F7E8E8] px-1.5 text-[10px] text-[#9B2C2C]'
+                                : 'w-6 text-[#9A9A95] hover:bg-[#F5F5F2] hover:text-[#9B2C2C]'
+                            }`}
+                          >
+                            <Trash2 size={11} aria-hidden="true" />
+                            {pendingDelete === document.id ? '确认' : null}
+                          </button>
+                        ) : null}
                       </div>
                     )
                   })}

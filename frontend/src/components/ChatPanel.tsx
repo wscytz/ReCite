@@ -61,9 +61,14 @@ export function ChatPanel({
 
   const selectedDocuments = useMemo(
     () =>
-      documents.filter((document) => selectedDocumentIds.has(document.id)),
+      documents.filter(
+        (document) => selectedDocumentIds.has(document.id) && document.status === 'ready',
+      ),
     [documents, selectedDocumentIds],
   )
+  const pendingSelected = documents.filter(
+    (document) => selectedDocumentIds.has(document.id) && document.status !== 'ready',
+  ).length
   const materialKinds = useMemo(() => {
     const map: Record<string, MaterialKind> = {}
     for (const document of documents) {
@@ -387,10 +392,12 @@ export function ChatPanel({
               {!canAsk ? (
                 <>
                   <h2 className="mt-2 text-[16px] font-semibold tracking-[-0.02em] text-ink">
-                    先勾选资料
+                    {pendingSelected > 0 ? '资料解析中' : '先勾选资料'}
                   </h2>
                   <p className="mt-2 text-[12.5px] leading-[1.7] text-muted">
-                    在左侧「资料库」勾选至少一份 PDF，再开始提问。
+                    {pendingSelected > 0
+                      ? `已勾选的 ${pendingSelected} 份资料还在后台解析，完成后即可提问。`
+                      : '在左侧「资料库」勾选至少一份资料，再开始提问。'}
                   </p>
                 </>
               ) : (
@@ -438,6 +445,7 @@ export function ChatPanel({
                 message={message}
                 materialKinds={materialKinds}
                 activeChunkId={activeChunkId}
+                settings={settings}
                 onJump={onJump}
                 onCopyCard={handleCopyCard}
               />

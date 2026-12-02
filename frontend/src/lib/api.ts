@@ -1,9 +1,13 @@
 import type {
+  Annotation,
   ApiSettings,
   CitationMap,
+  DocumentDetail,
   DocumentMeta,
   MaterialKind,
+  ServerStatus,
   SnipAttachment,
+  TocEntry,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -48,13 +52,12 @@ export async function listDocuments(): Promise<DocumentMeta[]> {
   return body.documents
 }
 
-export async function getDocumentMeta(docId: string): Promise<DocumentMeta> {
+export async function getDocument(docId: string): Promise<DocumentDetail> {
   const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}`)
   if (!response.ok) {
     throw new ApiError(await extractError(response), response.status)
   }
-  const body = (await response.json()) as DocumentResponse
-  return body.document
+  return (await response.json()) as DocumentDetail
 }
 
 export async function uploadDocument(
@@ -75,6 +78,27 @@ export async function uploadDocument(
   return body.document
 }
 
+export async function deleteDocument(docId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function reparseDocument(docId: string): Promise<DocumentMeta> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/reparse`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as DocumentResponse
+  return body.document
+}
+
 export async function fetchDocumentBytes(docId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   const response = await fetch(
     `${API_BASE}/api/documents/${encodeURIComponent(docId)}/file`,
@@ -84,6 +108,49 @@ export async function fetchDocumentBytes(docId: string, signal?: AbortSignal): P
     throw new ApiError(await extractError(response), response.status)
   }
   return response.arrayBuffer()
+}
+
+export async function fetchStatus(): Promise<ServerStatus> {
+  const response = await fetch(`${API_BASE}/api/status`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ServerStatus
+}
+
+export async function listAnnotations(docId: string): Promise<Annotation[]> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { annotations: Annotation[] }
+  return body.annotations
+}
+
+export async function createAnnotation(
+  docId: string,
+  payload: unknown,
+): Promise<Annotation> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { annotation: Annotation }
+  return body.annotation
+}
+
+export async function deleteAnnotation(docId: string, annotationId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations/${encodeURIComponent(annotationId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
 }
 
 export interface ChatStreamParams {
@@ -115,6 +182,9 @@ export async function streamChat({
   }
   if (settings.model.trim()) {
     headers['X-Model'] = settings.model.trim()
+  }
+  if (settings.lightModel.trim()) {
+    headers['X-Light-Model'] = settings.lightModel.trim()
   }
 
   const body: Record<string, unknown> = {
@@ -207,6 +277,39 @@ export async function streamChat({
   }
 }
 
+export async function repairDiagram(
+  kind: 'mermaid' | 'markmap',
+  source: string,
+  error: string,
+  settings: ApiSettings,
+): Promise<string | null> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (settings.apiKey.trim()) {
+    headers['X-API-Key'] = settings.apiKey.trim()
+  }
+  if (settings.baseUrl.trim()) {
+    headers['X-Base-URL'] = settings.baseUrl.trim()
+  }
+  if (settings.model.trim()) {
+    headers['X-Model'] = settings.model.trim()
+  }
+  if (settings.lightModel.trim()) {
+    headers['X-Light-Model'] = settings.lightModel.trim()
+  }
+  const response = await fetch(`${API_BASE}/api/diagrams/repair`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind, source, error }),
+  })
+  if (!response.ok) {
+    return null
+  }
+  const body = (await response.json()) as { repaired: string | null }
+  return body.repaired
+}
+
+export type { TocEntry }
+
 async function extractError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown }
@@ -235,6 +338,9 @@ async function extractError(response: Response): Promise<string> {
   }
   if (response.status === 404) {
     return '请求的资源不存在。'
+  }
+  if (response.status === 409) {
+    return '资料还在解析中，请稍候。'
   }
   return `请求失败（HTTP ${response.status}）。`
 }

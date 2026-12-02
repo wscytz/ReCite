@@ -1,5 +1,6 @@
 import { AlertCircle, Copy } from 'lucide-react'
 import type {
+  ApiSettings,
   ChatMessage as ChatMessageType,
   Chunk,
   MaterialKind,
@@ -10,6 +11,7 @@ interface ChatMessageProps {
   message: ChatMessageType
   materialKinds: Record<string, MaterialKind>
   activeChunkId: string | null
+  settings: ApiSettings
   onJump: (chunk: Chunk) => void
   onCopyCard: (message: ChatMessageType) => void
 }
@@ -18,6 +20,7 @@ export function ChatMessage({
   message,
   materialKinds,
   activeChunkId,
+  settings,
   onJump,
   onCopyCard,
 }: ChatMessageProps) {
@@ -69,6 +72,7 @@ export function ChatMessage({
           materialKinds={materialKinds}
           activeChunkId={activeChunkId}
           streaming={Boolean(message.streaming)}
+          settings={settings}
           onJump={onJump}
         />
       ) : null}
