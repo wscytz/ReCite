@@ -407,6 +407,11 @@ async def get_review_summary() -> dict[str, Any]:
     return cards.summary()
 
 
+@app.get("/api/review/stats")
+async def get_review_stats(days: int = 30) -> dict[str, Any]:
+    return cards.stats(days=days)
+
+
 @app.get("/api/decks")
 async def get_decks() -> dict[str, Any]:
     return {

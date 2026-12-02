@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -517,4 +517,101 @@ def summary(now: datetime | None = None) -> dict[str, Any]:
         "active_cards": sum(deck["active_cards"] for deck in deck_payloads),
         "total_reviews": int(total_reviews),
         "generated_at": _iso(now),
+    }
+
+
+def stats(*, days: int = 30, now: datetime | None = None) -> dict[str, Any]:
+    """Review activity and a short due forecast.
+
+    Daily counts include every review row, including ones later undone, because
+    the activity did happen. Retention uses only effective reviews inside the
+    window, so undo is reflected. Days are local-calendar days.
+    """
+
+    now = now or _now()
+    days = max(1, min(days, 365))
+    today = now.astimezone().date()
+    start = today - timedelta(days=days - 1)
+    window = {
+        start + timedelta(days=offset): {1: 0, 2: 0, 3: 0, 4: 0}
+        for offset in range(days)
+    }
+
+    with db.connect() as connection:
+        rows = connection.execute(
+            "SELECT seq, op, target_seq, rating, reviewed_at FROM reviews ORDER BY seq"
+        ).fetchall()
+
+    voided = {
+        int(row["target_seq"])
+        for row in rows
+        if row["op"] == "undo" and row["target_seq"] is not None
+    }
+    ratings = {1: 0, 2: 0, 3: 0, 4: 0}
+    effective = 0
+    remembered = 0
+
+    for row in rows:
+        if row["op"] != "review" or row["rating"] is None:
+            continue
+        rating = int(row["rating"])
+        if rating not in ratings:
+            continue
+        day = _parse_time(row["reviewed_at"]).astimezone().date()
+        if day in window:
+            window[day][rating] += 1
+            ratings[rating] += 1
+        if int(row["seq"]) not in voided and day in window:
+            effective += 1
+            if rating >= 3:
+                remembered += 1
+
+    active = list_cards("active", limit=2000)
+    forecast = {today + timedelta(days=offset): 0 for offset in range(7)}
+    due_today = 0
+    for card in active:
+        fsrs = card["fsrs"]
+        if not fsrs:
+            continue
+        if fsrs["reps"] == 0:
+            forecast[today] += 1
+            due_today += 1
+            continue
+        if not fsrs["due"]:
+            continue
+        due = _parse_time(fsrs["due"]).astimezone().date()
+        if due <= today:
+            due_today += 1
+        if today <= due < today + timedelta(days=7):
+            forecast[due] += 1
+
+    return {
+        "days": days,
+        "start": start.isoformat(),
+        "end": today.isoformat(),
+        "daily": [
+            {
+                "date": day.isoformat(),
+                "again": counts[1],
+                "hard": counts[2],
+                "good": counts[3],
+                "easy": counts[4],
+                "total": sum(counts.values()),
+            }
+            for day, counts in sorted(window.items())
+        ],
+        "ratings": {
+            "again": ratings[1],
+            "hard": ratings[2],
+            "good": ratings[3],
+            "easy": ratings[4],
+        },
+        "reviews_in_window": sum(ratings.values()),
+        "retention": round(remembered / effective, 4) if effective else None,
+        "active_cards": len(active),
+        "due_today": due_today,
+        "forecast": [
+            {"date": day.isoformat(), "due": count}
+            for day, count in sorted(forecast.items())
+        ],
     }

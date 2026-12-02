@@ -197,3 +197,25 @@ def test_summary_counts_due_and_pending() -> None:
     deck = summary["decks"][0]
     assert deck["id"] == cards.DEFAULT_DECK_ID
     assert deck["readiness"] is not None
+
+
+def test_stats_count_activity_and_effective_retention() -> None:
+    card = cards.create_card(front="Q", back="A", status="active")
+    cards.review_card(card["id"], 4, now=NOW)
+
+    result = cards.stats(now=NOW)
+    assert result["reviews_in_window"] == 1
+    assert result["ratings"]["easy"] == 1
+    assert result["retention"] == 1.0
+    assert result["active_cards"] == 1
+    assert result["due_today"] == 0
+    assert result["forecast"][0]["due"] == 0
+
+    # Undo appends a row; the activity remains visible, the effective
+    # retention and due state are recomputed from the log.
+    cards.undo_review(card["id"], now=NOW + timedelta(minutes=1))
+    reverted = cards.stats(now=NOW + timedelta(minutes=2))
+    assert reverted["reviews_in_window"] == 1
+    assert reverted["retention"] is None
+    assert reverted["due_today"] == 1
+    assert reverted["forecast"][0]["due"] == 1
