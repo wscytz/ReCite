@@ -20,6 +20,9 @@ cd backend && uv run pytest tests -q
 # 仅解析 Worker（API 已由别处启动时）
 cd backend && uv run python -m app.worker
 
+# 仅 MCP Server（stdio，供 Claude Desktop / Cursor 调用）
+cd backend && uv run python -m app.mcp_server
+
 # 仅前端检查
 cd frontend && npm run typecheck && npm run build
 ```
@@ -165,6 +168,14 @@ citations → delta* → (error?) → done
 - 临时 zip 写到系统临时目录，响应后用 BackgroundTask 删除；不要把备份留在 `backend/data/`。
 - `GET /api/export/cards.md` 只读：按状态分组导出卡片正反面、来源与到期时间；不修改任何表。
 - 导出接口只读，不写数据库、不改任务队列，也不得触发解析、索引或模型调用。
+
+### 12. MCP Server
+
+- `app/mcp_server.py` 通过 stdio 暴露本地资料库；只读同一份 SQLite，不调用模型、不发网络请求，也不改写检索索引。
+- 工具名与参数是外部客户端契约：`search_library`、`list_documents`、`get_chunk`、`get_document_text`、`list_cards`、`create_card`、`get_weak_cards`、`get_review_summary`。改签名要同步 README 的配置示例。
+- `create_card` 只能创建 `pending` 卡片，**禁止**直接启用或写复习日志；其余工具只读。
+- MCP 服务不得导入 `app.main`、Docling 或任何 Worker 重型依赖；不得输出 API Key、`.env` 内容或绝对路径以外的私密信息。
+- 运行方式固定为 `cd backend && uv run python -m app.mcp_server`；依赖 `mcp` 已加入主依赖。
 
 ## 迭代纪律
 
