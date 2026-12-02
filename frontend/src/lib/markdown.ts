@@ -42,7 +42,11 @@ function bufferUnclosedFence(text: string): string {
   }
   const language = lines[openingLine].trimStart().slice(3).trim().toLowerCase()
   const placeholder =
-    language === 'artifact' ? '（交互实验生成中…）' : '（图表生成中…）'
+    language === 'artifact'
+      ? '（交互实验生成中…）'
+      : ['chart', 'compare', 'quiz'].includes(language)
+        ? '（组件生成中…）'
+        : '（图表生成中…）'
   return [...lines.slice(0, openingLine), '', placeholder].join('\n')
 }
 

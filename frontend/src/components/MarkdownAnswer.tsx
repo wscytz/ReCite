@@ -16,6 +16,14 @@ const ArtifactBlock = lazy(() =>
   import('./ArtifactBlock').then((module) => ({ default: module.ArtifactBlock })),
 )
 
+// Declarative components are validated as JSON and rendered by fixed
+// components. The module (and ECharts, one level down) is lazy.
+const DeclarativeBlock = lazy(() =>
+  import('./DeclarativeBlock').then((module) => ({
+    default: module.DeclarativeBlock,
+  })),
+)
+
 interface MarkdownAnswerProps {
   content: string
   citations: CitationMap
@@ -133,9 +141,16 @@ export function MarkdownAnswer({
       const first = Array.isArray(children) ? children[0] : children
       if (isValidElement(first)) {
         const className = (first.props as { className?: string }).className ?? ''
-        const match = /language-(mermaid|markmap|artifact)/.exec(className)
+        const match =
+          /language-(mermaid|markmap|artifact|chart|compare|quiz)/.exec(className)
         if (match) {
-          const kind = match[1] as 'mermaid' | 'markmap' | 'artifact'
+          const kind = match[1] as
+            | 'mermaid'
+            | 'markmap'
+            | 'artifact'
+            | 'chart'
+            | 'compare'
+            | 'quiz'
           const source = codeText((first.props as { children?: ReactNode }).children).trim()
           if (source && kind === 'artifact') {
             return (
@@ -147,6 +162,19 @@ export function MarkdownAnswer({
                 }
               >
                 <ArtifactBlock source={source} />
+              </Suspense>
+            )
+          }
+          if (source && (kind === 'chart' || kind === 'compare' || kind === 'quiz')) {
+            return (
+              <Suspense
+                fallback={
+                  <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 font-mono text-[11.5px] text-muted last:mb-0">
+                    正在加载组件…
+                  </pre>
+                }
+              >
+                <DeclarativeBlock kind={kind} source={source} />
               </Suspense>
             )
           }
