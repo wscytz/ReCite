@@ -167,6 +167,7 @@ citations → delta* → (error?) → done
 - `GET /api/export/backup.zip` 必须用 SQLite 在线备份 API 生成一致性快照，不能直接复制可能处于 WAL 状态的 `app.db`；压缩包包含 `app.db`、`docs/` 原始文件与 `manifest.json`，排除 `lancedb/`（可重建）。
 - 临时 zip 写到系统临时目录，响应后用 BackgroundTask 删除；不要把备份留在 `backend/data/`。
 - `GET /api/export/cards.md` 只读：按状态分组导出卡片正反面、来源与到期时间；不修改任何表。
+- `GET /api/export/cards.apkg` 只导出卡片文本（front / back / source），默认只含 `active`；GUID 固定用 card id，重复导入不会重复建卡；不得声称迁移 FSRS 调度状态（Anki 会把它们当新卡）。临时包同样用 BackgroundTask 删除。
 - 导出接口只读，不写数据库、不改任务队列，也不得触发解析、索引或模型调用。
 
 ### 12. MCP Server
