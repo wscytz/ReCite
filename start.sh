@@ -35,7 +35,7 @@ cd "$ROOT/backend"
 # The worker parses documents and writes the search index; the API only serves.
 "$PYTHON" -m app.worker &
 WORKER_PID=$!
-echo "解析 Worker 已启动（PID $WORKER_PID）"
+echo "解析 Worker 已启动（PID ${WORKER_PID}）"
 
 echo "服务已启动：http://127.0.0.1:$PORT"
 "$PYTHON" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" &
