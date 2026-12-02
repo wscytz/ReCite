@@ -43,6 +43,15 @@ def test_default_cloud_url_without_key_is_not_a_model(monkeypatch: pytest.Monkey
     assert doctor.exit_code(info) == 1
 
 
+def test_vision_model_without_endpoint_does_not_look_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "vision-model")
+    info = doctor.snapshot()
+    assert info["model_configured"] is False
+    text = doctor.render(info)
+    assert "视觉模型: 未配置（缺少模型端点）" in text
+    assert "vision-model" not in text
+
+
 def test_tts_side_values_without_model_are_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TTS_BASE_URL", "https://tts.test/v1")
     info = doctor.snapshot()

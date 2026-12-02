@@ -109,6 +109,7 @@ export interface ContextualSettings {
   model: string | null
   max_doc_chars: number
   max_chunks: number
+  auto: boolean
 }
 
 export interface RerankStatus {

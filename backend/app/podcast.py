@@ -121,7 +121,7 @@ def describe() -> dict[str, Any]:
     tts = tts_settings()
     ffmpeg = ffmpeg_available()
     if not model_configured():
-        reason = "缺少后端模型配置：在 backend/.env 设置 OPENAI_API_KEY 或 OPENAI_BASE_URL。"
+        reason = "缺少后端模型配置：设置 OPENAI_API_KEY，或把 OPENAI_BASE_URL 指向可用的网关（默认 OpenAI 地址不算已配置）。"
     elif tts is None:
         reason = "未配置 TTS：在 backend/.env 设置 TTS_MODEL（可选 TTS_BASE_URL / TTS_API_KEY / TTS_VOICE_A / TTS_VOICE_B）。"
     elif not ffmpeg:

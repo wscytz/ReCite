@@ -735,7 +735,7 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
 
     snip_context = _resolve_snip_context(body, all_documents)
 
-    if not model_config_is_set(
+    if (sources or snip_context is not None) and not model_config_is_set(
         body_api_key=body.api_key,
         body_base_url=body.base_url,
         header_api_key=request.headers.get("x-api-key"),
@@ -760,7 +760,15 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
             detail="Base URL 必须是完整的 http:// 或 https:// 地址。",
         )
 
-    if snip_context is not None:
+    if snip_context is not None and not any(
+        (value or "").strip()
+        for value in (
+            body.api_key,
+            body.base_url,
+            request.headers.get("x-api-key"),
+            request.headers.get("x-base-url"),
+        )
+    ):
         config = replace(
             config,
             model=resolve_vision_model(

@@ -14,7 +14,7 @@ from typing import Any
 
 import litellm
 
-from .llm import openai_compatible_model
+from .llm import model_endpoint_configured, openai_compatible_model
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 BATCH_SIZE = 32
@@ -41,7 +41,7 @@ def embedding_config() -> EmbeddingConfig | None:
     base_url = _first(os.getenv("EMBEDDING_BASE_URL"), os.getenv("OPENAI_BASE_URL")) or DEFAULT_BASE_URL
     api_key = _first(os.getenv("EMBEDDING_API_KEY"), os.getenv("OPENAI_API_KEY"))
     # Do not send local text to the default cloud endpoint with no real key.
-    if (not api_key or api_key == "local") and base_url.rstrip("/") == DEFAULT_BASE_URL:
+    if not model_endpoint_configured(api_key, base_url):
         return None
     return EmbeddingConfig(base_url=base_url.rstrip("/"), api_key=api_key or "local", model=model)
 
@@ -84,4 +84,13 @@ def _first(*values: str | None) -> str | None:
 
 def describe() -> dict[str, Any]:
     config = embedding_config()
-    return {"configured": config is not None, "model": config.model if config else None}
+    if config is not None:
+        return {"configured": True, "model": config.model, "reason": None}
+    model = _first(os.getenv("EMBEDDING_MODEL"))
+    if model:
+        return {
+            "configured": False,
+            "model": None,
+            "reason": "EMBEDDING_MODEL 已设置，但端点不可用：需要真实 Key，或把 Base URL 指向本地/兼容网关。",
+        }
+    return {"configured": False, "model": None, "reason": None}

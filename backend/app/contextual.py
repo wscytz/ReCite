@@ -81,7 +81,7 @@ def settings() -> ContextualSettings:
         return ContextualSettings(
             enabled=True,
             available=False,
-            reason="缺少后端模型配置：在 backend/.env 设置 OPENAI_API_KEY 或 OPENAI_BASE_URL。",
+            reason="缺少后端模型配置：设置 OPENAI_API_KEY，或把 OPENAI_BASE_URL 指向可用的网关（默认 OpenAI 地址不算已配置）。",
             config=None,
         )
     main = resolve_llm_config(

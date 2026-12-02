@@ -164,7 +164,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 12. **APKG 导入后没有复习进度**：APKG 只带卡片文本，FSRS 状态不迁移，Anki 会按新卡安排；重复导入不会重复建卡，因为 GUID 固定为 card id。
 13. **卡片「跳到原文」无效**：确认卡片来源带 `chunk_id`、资料仍在库中；`GET /api/chunks/{id}` 应返回 200。没有来源片段的卡片不会显示这个按钮。
 14. **删除牌组被拒绝**：牌组里还有卡片；先在收件箱把卡片移到别的牌组或删除。默认牌组永远不能删。
-15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 已设置；改完要重启 API 与 Worker。`CONTEXTUAL_AUTO=0` 只关闭索引后的自动生成，手动点「生成缺失的上下文」仍可用。
+15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认有真实 `OPENAI_API_KEY`，或 `OPENAI_BASE_URL` 指向非默认 OpenAI 的可用网关；默认 OpenAI 地址本身不算已配置。改完要重启 API 与 Worker。`CONTEXTUAL_AUTO=0` 只关闭索引后的自动生成，手动点「生成缺失的上下文」仍可用。
 16. **上下文生成卡在某份资料**：`GET /api/documents/{id}` 的 `context_state` 会显示 `queued` / `generating`；失败看 `context_error`。重解析会把状态重置为 `none`，未变文本会从 `chunk_context_cache` 复用。单份资料超过 `CONTEXTUAL_MAX_CHUNKS` 会直接失败，调大上限或拆分资料。
 17. **回答里出现了摘要内容 / 检索变慢**：摘要只应该在 `chunks.context` 与索引里，`llm.build_messages` 只用 `text`；若回答出现摘要，先查是否有人把 `context` 拼进了 `text`。检索变慢时检查 `RERANK_BASE_URL` 是否不可达；正常应回退且不报错。
 18. **白板保存失败（422）**：后端会拒绝空文本节点、重复节点 id、指向不存在节点的连线、超过 200/400 上限或非有限坐标。检查浏览器控制台的请求体与 `detail`，不要放宽校验来掩盖前端 bug。
@@ -174,7 +174,8 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
 23. **doctor.sh 报告配置不一致**：按输出修 `backend/.env`。常见原因是开关已开但缺 `OPENAI_*`、`RERANK_*` 只配了一半、或 `TTS_MODEL` 已配但本机缺 ffmpeg。改完重启 API 与 Worker；`./doctor.sh --strict` 会把所有回退态也判为失败，适合上线前检查。
 24. **普通 PDF 高亮框过大 / 连带下方 Listing（已修复 2026-12-02）**：旧根因是 `get_text("blocks")` 的块级外包矩形，且同一个 block 被拆成多个 chunk 时共享整块 bbox。现在 `app/ingest.py` 在块被 `split_long_text` 拆分时，用 `get_text("dict")` 的 lines 级矩形按文本区间归并；Docling 通道对拆分 item 用 `parsers/lineboxes.py` 的空白无关文本对齐取行级矩形，对不上时回退 item bbox。真实样本 `Chen2026-MetamoDecode.pdf` 第 2 页右栏的 PyMuPDF 拆分块已不再共享整段矩形。若再次出现，先检查 block/item 文本与 dict 行文本是否一致，并跑 `test_a_long_block_split_into_chunks_gets_line_level_bboxes` / `test_text_bbox_aligns_across_line_reflow_and_whitespace`。
-25. **聊天返回「未配置模型」**：后端没有 `OPENAI_API_KEY`，且 `OPENAI_BASE_URL` 为空或仍是默认 OpenAI 地址。这是刻意的隐私保护：不再用占位 Key 把本地资料发到云端。配置 `backend/.env`，或在「API 设置」里填 Base URL / Key；本地无 Key 网关只需填非默认 Base URL。框选提问可用 `OPENAI_VISION_MODEL` 单独指定视觉模型；向量检索同样需要真实 Key 或非默认 Base URL。
+25. **聊天返回「未配置模型」**：后端没有真实 `OPENAI_API_KEY`，且 `OPENAI_BASE_URL` 为空或仍是默认 OpenAI 地址（近似的默认写法与 `local` / `ollama` 等占位 Key 也不算配置）。这是刻意的隐私保护：不再用占位 Key 把本地资料发到云端。配置 `backend/.env`，或在「API 设置」里填 Base URL / Key；本地无 Key 网关只需填非默认 Base URL。框选提问可用 `OPENAI_VISION_MODEL` 单独指定视觉模型（仅在使用后端端点时生效）。
+26. **向量检索没有生效**：`EMBEDDING_MODEL` 已设置但 `GET /api/status` 的 `embedding.reason` 说明端点不可用；需要真实 Key，或把 `EMBEDDING_BASE_URL`（或 `OPENAI_BASE_URL`）指向非默认 OpenAI 的兼容网关。此时资料保持 `index_state=fts`，全文检索仍可用，不会静默把资料发到云端。
 
 ## 不要在没有迁移方案时动的东西
 
