@@ -7,6 +7,7 @@
 ## 0.3 版做了什么
 
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
+- **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -101,6 +102,14 @@
 
 - `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
 - 标注按资料持久化在 SQLite，SVG 选择器只接受规范化的 `<svg>` + `<rect>` 形式。
+
+### 备份与导出
+
+- 「复习 → 统计」提供两个只读下载：
+  - 下载卡片 Markdown：按待审 / 已启用 / 已暂停分组，包含正反面、来源与下次到期；
+  - 下载完整备份 `.zip`：用 SQLite 在线备份 API 生成一致性快照，包含 `app.db`、`docs/` 原始文件、`manifest.json` 与恢复说明；`lancedb/` 不进包，启动时会自动重建。
+- 备份接口只读，不触发解析、索引或模型调用。恢复时停服务、把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再运行 `./start.sh`。
+- 备份包含个人资料与学习数据，请妥善保管，不要上传到公开位置。
 
 ### Obsidian Markdown 卡片
 
@@ -283,6 +292,8 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/review/queue` | 当前到期卡片 |
 | `GET /api/review/summary` | 待审、到期、活跃卡片、准备度与牌组信息 |
 | `GET /api/review/stats?days=30` | 每日复习量、四档评分分布、记得率、到期预测 |
+| `GET /api/export/cards.md` | 下载卡片 Markdown（只读） |
+| `GET /api/export/backup.zip` | 下载含 `app.db` 与原始资料的备份 zip（只读） |
 | `GET /api/decks` / `PATCH /api/decks/{id}` | 牌组列表 / 设置考期与目标保留率 |
 
 `/api/chat` 的 SSE 事件顺序：

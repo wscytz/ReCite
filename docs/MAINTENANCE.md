@@ -19,6 +19,7 @@
 | 交互实验沙箱 | 只有 ```artifact 围栏进沙箱；iframe 只开 `allow-scripts`；包装文档带零外联 CSP；父页面只处理来源匹配的 `artifact-resize` 消息，高度限制 120–900px。 |
 | 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。测验卡「加入复习」只创建 `pending` 卡片。 |
 | 复习统计 | `/api/review/stats` 的 `daily` / `ratings` 计入所有已发生复习（含撤销），`retention` 只计有效复习；日期按本地日历日分桶。 |
+| 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；接口只读。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -78,6 +79,7 @@ git reset --hard <good-sha>
 - [ ] 提一个「可调参交互实验」问题：artifact 应渲染为带「沙箱运行 · 无外联」条的面板，滑块/按钮可用；Network 中没有外部请求，控制台只出现预期的 CSP 拦截记录。
 - [ ] 提一个「统计图 + 对比表 + 测验卡」问题：三个组件都应渲染；测验可以检查答案并再试一次；故意让模型输出坏 JSON 时显示「组件数据未通过校验」而不是白屏或抛错。
 - [ ] 在测验卡点「加入复习」：收件箱应出现对应卡片；启用并评分一次后，「统计」里的复习量与记得率应更新。
+- [ ] 在「复习 → 统计」下载卡片 Markdown 与完整备份；zip 内应有 `app.db`、`docs/` 与 `manifest.json`。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -95,6 +97,14 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 ```
 
 启动后重新上传即可。0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次，旧文件保留不动。
+
+需要换机或留档时，用「复习 → 统计 → 下载完整备份」，或：
+
+```bash
+curl -OJ http://127.0.0.1:8000/api/export/backup.zip
+```
+
+包内 `app.db` + `docs/` 是恢复单元，`lancedb/` 会在下次启动时重建。恢复步骤：停服务，把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再 `./start.sh`。
 
 - 前端依赖以 `frontend/package-lock.json` 为准；重装用 `npm ci`，升级后把 lock 一起提交。
 - 后端依赖以 `backend/pyproject.toml` + `backend/uv.lock` 为准；改依赖用 `uv add` / `uv remove`（Worker 依赖加 `--group worker`），并提交 `uv.lock`。
