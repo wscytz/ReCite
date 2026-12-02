@@ -7,17 +7,39 @@ the next start, and copying it while the worker writes is not useful.
 
 from __future__ import annotations
 
+import html
 import json
 import sqlite3
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import genanki
 
 from . import cards, db, paths
 
 EXPORT_FORMAT = "justasimple-reader-backup"
 EXPORT_VERSION = 1
+ANKI_MODEL_ID = 1_759_328_101
+ANKI_MODEL_NAME = "Just a Simple Reader"
+ANKI_MODEL_CSS = """
+.card {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  color: #222;
+  text-align: left;
+}
+.jssr-source {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #ddd;
+  color: #777;
+  font-size: 12px;
+}
+"""
 CARD_STATUS_LABELS = {
     "pending": "待审",
     "active": "已启用",
@@ -45,6 +67,10 @@ def backup_filename() -> str:
 
 def cards_filename() -> str:
     return f"justasimple-reader-cards-{_stamp()}.md"
+
+
+def anki_filename() -> str:
+    return f"justasimple-reader-cards-{_stamp()}.apkg"
 
 
 def cards_markdown() -> str:
@@ -85,6 +111,90 @@ def cards_markdown() -> str:
             lines += ["", "---"]
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _anki_field(text: str) -> str:
+    return html.escape(text, quote=False).replace("\r\n", "\n").replace("\n", "<br>")
+
+
+def _anki_deck_id(deck_id: str) -> int:
+    value = zlib.crc32(f"justasimple-reader:{deck_id}".encode("utf-8")) & 0x7FFFFFFF
+    return value or 1
+
+
+def _anki_model() -> genanki.Model:
+    return genanki.Model(
+        ANKI_MODEL_ID,
+        ANKI_MODEL_NAME,
+        fields=[{"name": "Front"}, {"name": "Back"}, {"name": "Source"}],
+        templates=[
+            {
+                "name": "Card 1",
+                "qfmt": "{{Front}}",
+                "afmt": (
+                    '{{FrontSide}}<hr id="answer"><div>{{Back}}</div>'
+                    '{{#Source}}<div class="jssr-source">{{Source}}</div>{{/Source}}'
+                ),
+            }
+        ],
+        css=ANKI_MODEL_CSS,
+    )
+
+
+def write_cards_apkg(destination: Path, *, status: str = "active") -> int:
+    """Write an Anki package and return the number of exported cards.
+
+    The package carries card text only. FSRS scheduling stays in this app;
+    Anki treats the notes as new cards and applies its own scheduler.
+    """
+
+    if status not in {"active", "pending", "suspended", "all"}:
+        raise ValueError("status 只能是 active / pending / suspended / all。")
+
+    selected = cards.list_cards(None if status == "all" else status, limit=2000)
+    decks = {deck.id: deck for deck in cards.list_decks()}
+    model = _anki_model()
+    packages: dict[str, genanki.Deck] = {}
+
+    for card in selected:
+        deck = decks.get(card["deck_id"])
+        if deck is None:
+            continue
+        anki_deck = packages.get(deck.id)
+        if anki_deck is None:
+            anki_deck = genanki.Deck(_anki_deck_id(deck.id), deck.name)
+            packages[deck.id] = anki_deck
+
+        source = card["source"]
+        source_text = ""
+        if source.get("doc_name"):
+            source_text = str(source["doc_name"])
+            if source.get("page"):
+                source_text += f" · 第 {source['page']} 页"
+        elif source.get("session_id"):
+            source_text = "来自深学会话"
+
+        anki_deck.add_note(
+            genanki.Note(
+                model=model,
+                fields=[
+                    _anki_field(card["front"]),
+                    _anki_field(card["back"]),
+                    _anki_field(source_text),
+                ],
+                tags=["justasimple-reader", card["status"]],
+                guid=card["id"],
+            )
+        )
+
+    if not packages:
+        default_deck = cards.load_deck(cards.DEFAULT_DECK_ID)
+        packages[default_deck.id] = genanki.Deck(
+            _anki_deck_id(default_deck.id), default_deck.name
+        )
+
+    genanki.Package(list(packages.values())).write_to_file(str(destination))
+    return len(selected)
 
 
 def write_backup_archive(destination: Path) -> dict[str, Any]:

@@ -69,6 +69,28 @@ def test_backup_archive_is_consistent_and_restorable(tmp_path) -> None:
         assert connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0] == 0
 
 
+def test_cards_apkg_contains_front_back_and_source(tmp_path) -> None:
+    seed()
+    destination = tmp_path / "cards.apkg"
+    assert export.write_cards_apkg(destination) == 1
+
+    with zipfile.ZipFile(destination) as archive:
+        names = archive.namelist()
+        collection = (
+            "collection.anki21"
+            if "collection.anki21" in names
+            else "collection.anki2"
+        )
+        assert collection in names
+        archive.extract(collection, tmp_path / "anki")
+
+    with sqlite3.connect(tmp_path / "anki" / collection) as connection:
+        fields = connection.execute("SELECT flds FROM notes").fetchone()[0]
+    assert "候鸟靠什么定位？" in fields
+    assert "太阳与地磁场" in fields
+    assert "导出手册.pdf" in fields
+
+
 def test_export_endpoints_are_downloads() -> None:
     seed()
     with TestClient(main_module.app) as client:
@@ -83,3 +105,10 @@ def test_export_endpoints_are_downloads() -> None:
         assert backup.headers["content-type"] == "application/zip"
         assert "justasimple-reader-backup-" in backup.headers["content-disposition"]
         assert backup.content[:2] == b"PK"
+
+        apkg = client.get("/api/export/cards.apkg")
+        assert apkg.status_code == 200
+        assert apkg.headers["content-type"] == "application/octet-stream"
+        assert "justasimple-reader-cards-" in apkg.headers["content-disposition"]
+        assert apkg.content[:2] == b"PK"
+        assert client.get("/api/export/cards.apkg?status=nope").status_code == 422

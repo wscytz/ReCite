@@ -853,6 +853,29 @@ async def export_cards_markdown() -> Response:
     )
 
 
+@app.get("/api/export/cards.apkg")
+async def export_cards_apkg(status: str = "active") -> FileResponse:
+    handle = tempfile.NamedTemporaryFile(
+        prefix="reader-anki-", suffix=".apkg", delete=False
+    )
+    handle.close()
+    archive = Path(handle.name)
+    try:
+        export.write_cards_apkg(archive, status=status)
+    except ValueError as exc:
+        archive.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        archive.unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        archive,
+        media_type="application/octet-stream",
+        filename=export.anki_filename(),
+        background=BackgroundTask(archive.unlink, missing_ok=True),
+    )
+
+
 @app.get("/api/export/backup.zip")
 async def export_backup_archive() -> FileResponse:
     handle = tempfile.NamedTemporaryFile(
