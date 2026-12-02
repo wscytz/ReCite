@@ -726,16 +726,9 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     ):
         retrieval_query = f"{tutor_session.topic} {body.question}"
 
-    try:
-        sources = await retrieve_top_chunks(ready_ids, retrieval_query)
-    except (store.DocumentNotFound, OSError) as exc:
-        raise HTTPException(status_code=422, detail="资料索引缺失，请重新解析该资料。") from exc
-
-    citations = {f"c{index}": chunk for index, chunk in enumerate(sources, start=1)}
-
-    snip_context = _resolve_snip_context(body, all_documents)
-
-    if (sources or snip_context is not None) and not model_config_is_set(
+    # Fail before retrieval: an unconfigured model would otherwise still run
+    # search (and possibly an embedding request) only to fail later.
+    if not model_config_is_set(
         body_api_key=body.api_key,
         body_base_url=body.base_url,
         header_api_key=request.headers.get("x-api-key"),
@@ -745,6 +738,15 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
             status_code=400,
             detail="未配置模型：请在 backend/.env 设置 OPENAI_API_KEY / OPENAI_BASE_URL，或在「API 设置」中填写。",
         )
+
+    try:
+        sources = await retrieve_top_chunks(ready_ids, retrieval_query)
+    except (store.DocumentNotFound, OSError) as exc:
+        raise HTTPException(status_code=422, detail="资料索引缺失，请重新解析该资料。") from exc
+
+    citations = {f"c{index}": chunk for index, chunk in enumerate(sources, start=1)}
+
+    snip_context = _resolve_snip_context(body, all_documents)
 
     config = resolve_llm_config(
         body_api_key=body.api_key,

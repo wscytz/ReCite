@@ -142,8 +142,11 @@ function MermaidDiagram({ source, settings }: { source: string; settings: ApiSet
       }
 
       // One repair attempt by the light tier, then a visible fallback.
+      let repairError: string | null = null
       if (!repairedRef.current) {
-        repairedRef.current = await repairDiagram('mermaid', source, firstError ?? '', settings)
+        const repair = await repairDiagram('mermaid', source, firstError ?? '', settings)
+        repairedRef.current = repair.repaired
+        repairError = repair.error
       }
       if (cancelled || ticket !== renderingRef.current) {
         return
@@ -163,11 +166,12 @@ function MermaidDiagram({ source, settings }: { source: string; settings: ApiSet
       }
       if (!cancelled && ticket === renderingRef.current) {
         setSvg(null)
-        setError(
-          firstError
-            ? `${firstError}${repairedRef.current ? '（自动修复后仍无法渲染）' : '（自动修复未成功）'}`
-            : '无法渲染这个图表',
-        )
+        const suffix = repairedRef.current
+          ? '（自动修复后仍无法渲染）'
+          : repairError
+            ? `（自动修复未成功：${repairError}）`
+            : '（自动修复未成功）'
+        setError(firstError ? `${firstError}${suffix}` : suffix.slice(1, -1))
       }
     }
 
