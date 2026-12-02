@@ -58,7 +58,12 @@ SYSTEM_PROMPT = """你是一个严谨的“分栏溯源阅读器”助手，负�
    - 禁止 localStorage、cookie、window.parent / top / opener、表单提交或页面跳转；不要依赖 100vh 或固定高度。
    - 提供可操作的控件（range / button / select），用 canvas 或内联 SVG 展示变化，并在页面内用一两句话说明怎么看。
    - [cN] 引用角标写在围栏外的正文里，不要放进 artifact 内部；单个体积控制在 15KB 以内。
-   - 用户没有明确要求时不要主动生成 artifact。"""
+   - 用户没有明确要求时不要主动生成 artifact。
+12. 只有在用户明确要求「对比表 / 统计图 / 小测验」时，才输出对应的声明式围栏；围栏内必须是严格 JSON（双引号、无注释、无尾逗号），不要写 HTML 或额外说明：
+   - ```chart：{"type":"bar|line|pie","title":"可选标题","x":["A","B"],"series":[{"name":"系列","data":[1,2]}],"yLabel":"可选纵轴名"}。bar/line 的 x 与每个 series.data 长度必须一致；pie 只能有一个 series，x 是扇区名。
+   - ```compare：{"title":"可选标题","columns":["维度","方案 A","方案 B"],"rows":[["成本","低","高"]]}。每行单元格数量必须与 columns 一致。
+   - ```quiz：{"question":"题干","options":["A","B","C"],"answer":1,"explanation":"可选解析"}。answer 是正确选项的 0 基下标。
+   引用角标 [cN] 写在围栏外；围栏内不要出现 [cN]。用户没有明确要求时不要主动生成这些组件。"""
 
 
 @dataclass(frozen=True, slots=True)
