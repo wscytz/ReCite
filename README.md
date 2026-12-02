@@ -2,9 +2,11 @@
 
 本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，以及基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度。
+当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度，以及零外联的交互实验沙箱。
 
 ## 0.3 版做了什么
+
+- **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
 - **深学模式**：问答面板可切换「快查 / 深学」。深学把教学法写进后端状态机，而不是只赌一段提示词；状态固定为 `diagnostic → scaffolding → retrieval_check → consolidation`，另有 `complete` 终态。
 - **硬约束在代码里**：尝试次数由后端计数；未满 2 次且未主动查看解析时，系统提示禁止透露结论。模型用回复首行的控制行报告判定，后端在流式输出中剥掉它，浏览器永远看不到。
@@ -73,6 +75,15 @@
   - 考期与准备度：设置考试日期后展示距考天数、目标保留率与全牌组平均预测召回率。
 - FSRS 状态由只追加日志重放得到；撤销不会改历史行，而是追加一条 `undo`。误评、未来换参数都可以无损重算。
 
+### 交互实验（沙箱）
+
+- 用户明确要求「交互实验 / 可调参演示 / 动态模拟」时，模型输出 ```artifact 围栏；前端把它渲染进隔离 iframe，而不是主页面 DOM。
+- iframe 固定 `sandbox="allow-scripts"`，不带 `allow-same-origin`，因此没有同源权限、读不到主页面 DOM、`localStorage` 与 API 配置。
+- 包装文档带零外联 CSP：`default-src 'none'`、`connect-src 'none'`、`img-src data: blob:`、`frame-src 'none'`、`object-src 'none'`、`form-action 'none'`。
+- 模型 HTML 里的 `<meta>`（含 refresh）、`<base>`、`<link>` 与 frame/object/embed 标签会被剥掉；链接点击与表单提交在沙箱内被阻止。
+- 内联脚本可用：滑块、按钮、canvas / 内联 SVG 都可以；ResizeObserver 把内容高度回传，父页面只接受 `event.source` 匹配的 `artifact-resize` 消息，并限制在 120–900px。
+- 流式输出时未闭合的围栏只显示「交互实验生成中」，不会对半截 HTML 建 iframe；「重置」会重新载入实验。
+
 ### 标注数据
 
 - `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
@@ -90,6 +101,7 @@
 | 后台 Worker | 独立进程 + 每批次一次性子进程；Docling 2.155（版面模型）、LanceDB 0.42 |
 | 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25 |
 | 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
+| 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
 | 存储 | SQLite `app.db`（元数据 / 分块 / 标注 / 任务）+ LanceDB 目录 + 原始文件 |
@@ -124,6 +136,7 @@ justasimple-reader/
 │       ├── ingest.py           # PDF 原生文本层抽取与分块
 │       └── parsers/            # adapter 路由：pymupdf / docling / epub
 ├── frontend/
+│   ├── public/sandbox.html     # 交互实验宿主（零外联 CSP，只接受一次渲染命令）
 │   ├── src/
 │   │   ├── App.tsx             # 资料状态轮询、阅读器切换、删除/重解析
 │   │   ├── components/
@@ -289,7 +302,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、API 生命周期与 SSE 顺序。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、artifact 围栏提示词契约、API 生命周期与 SSE 顺序。
 
 ## 已知边界
 
@@ -298,6 +311,8 @@ data: {"type":"done"}
 - 标注目前是数据与 API 层，界面只展示由引用触发的临时高亮；标注的创建/管理界面在后续版本。
 - 深学的判定依赖模型遵守首行控制行协议；模型不输出时后端按「未判定」处理，状态不会前进，用户仍可手动查看解析。
 - 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
+- 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。
+- 交互实验与图表一样依赖模型遵循围栏协议；模型未按要求输出时，内容退回普通代码块显示。
 - 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
@@ -330,4 +345,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的主动学习闭环先落地了苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱与考期就绪度。后续按路线图推进：零外联沙箱交互实验与声明式组件目录（Phase 2 余下部分）、FSRS 个性化参数优化器与学习统计看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
+Phase 1 的承重柱已经立住；Phase 2 已落地苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度，以及零外联的交互实验沙箱。后续按路线图推进：AG-UI / OpenUI 声明式组件目录（对比矩阵、统计图、测验卡）与 FSRS 个性化参数优化器、学习统计看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
