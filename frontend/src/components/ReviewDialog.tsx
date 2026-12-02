@@ -1,0 +1,482 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Check, RotateCcw, X } from 'lucide-react'
+import {
+  deleteCard,
+  fetchReviewQueue,
+  fetchReviewSummary,
+  listCards,
+  rateCard,
+  undoCardRating,
+  updateCard,
+  updateDeck,
+} from '../lib/api'
+import type { ReviewCard, ReviewSummary } from '../types'
+
+interface ReviewDialogProps {
+  open: boolean
+  onClose: () => void
+  onChanged: () => void
+}
+
+type Tab = 'inbox' | 'review'
+
+const RATING_OPTIONS = [
+  { rating: 1 as const, label: '重来', className: 'border-[#E7C6C6] bg-[#FFF7F7] text-[#983434] hover:bg-[#FBEAEA]' },
+  { rating: 2 as const, label: '困难', className: 'border-[#E6D8BC] bg-[#FFFBF2] text-[#8A5B18] hover:bg-[#FBF2E1]' },
+  { rating: 3 as const, label: '良好', className: 'border-[#BFD2F4] bg-[#F6F9FF] text-[#1D4ED8] hover:bg-[#EAF1FE]' },
+  { rating: 4 as const, label: '简单', className: 'border-[#C9E2CF] bg-[#F6FBF7] text-[#2F6B43] hover:bg-[#EAF5EE]' },
+]
+
+function formatDue(value: string | null): string {
+  if (!value) {
+    return ''
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+  return date.toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function daysUntil(examDate: string | null): number | null {
+  if (!examDate) {
+    return null
+  }
+  const exam = new Date(`${examDate}T00:00:00`)
+  if (Number.isNaN(exam.getTime())) {
+    return null
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return Math.round((exam.getTime() - today.getTime()) / 86_400_000)
+}
+
+export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
+  const [tab, setTab] = useState<Tab>('inbox')
+  const [summary, setSummary] = useState<ReviewSummary | null>(null)
+  const [pending, setPending] = useState<ReviewCard[]>([])
+  const [queue, setQueue] = useState<ReviewCard[]>([])
+  const [edits, setEdits] = useState<Record<string, { front: string; back: string }>>({})
+  const [examDate, setExamDate] = useState('')
+  const [revealed, setRevealed] = useState(false)
+  const [lastReviewed, setLastReviewed] = useState<ReviewCard | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = async () => {
+    const [nextSummary, nextPending, nextQueue] = await Promise.all([
+      fetchReviewSummary(),
+      listCards('pending'),
+      fetchReviewQueue(),
+    ])
+    setSummary(nextSummary)
+    setPending(nextPending)
+    setQueue(nextQueue)
+    setExamDate(nextSummary.decks[0]?.exam_date ?? '')
+    setEdits((current) => {
+      const next: Record<string, { front: string; back: string }> = {}
+      for (const card of nextPending) {
+        next[card.id] = current[card.id] ?? { front: card.front, back: card.back }
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    let cancelled = false
+    setError(null)
+    refresh()
+      .then(() => {
+        if (cancelled) {
+          return
+        }
+        setRevealed(false)
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : '无法读取复习数据。')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose])
+
+  const currentCard = queue[0] ?? null
+  const deck = summary?.decks[0] ?? null
+  const readiness = useMemo(() => {
+    if (!deck || deck.readiness === null || deck.readiness === undefined) {
+      return null
+    }
+    return Math.round(deck.readiness * 100)
+  }, [deck])
+  const examDays = daysUntil(deck?.exam_date ?? null)
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) {
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+      await refresh()
+      onChanged()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作失败。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const savePending = (card: ReviewCard, activate: boolean) =>
+    run(async () => {
+      const edit = edits[card.id] ?? { front: card.front, back: card.back }
+      await updateCard(card.id, {
+        front: edit.front,
+        back: edit.back,
+        ...(activate ? { status: 'active' as const } : {}),
+      })
+    })
+
+  const discard = (card: ReviewCard) => run(async () => deleteCard(card.id))
+
+  const rate = (rating: 1 | 2 | 3 | 4) =>
+    run(async () => {
+      if (!currentCard) {
+        return
+      }
+      const rated = await rateCard(currentCard.id, rating)
+      setLastReviewed(rated)
+      setRevealed(false)
+    })
+
+  const undo = () =>
+    run(async () => {
+      if (!lastReviewed) {
+        return
+      }
+      await undoCardRating(lastReviewed.id)
+      setLastReviewed(null)
+    })
+
+  const saveExam = (clear: boolean) =>
+    run(async () => {
+      if (!deck) {
+        return
+      }
+      await updateDeck(deck.id, {
+        exam_date: clear || !examDate ? null : examDate,
+        clear_exam_date: clear || !examDate,
+      })
+    })
+
+  if (!open) {
+    return null
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/25 p-4"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="review-title"
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-white shadow-[0_24px_70px_rgba(0,0,0,0.22)]"
+      >
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
+          <div className="flex items-baseline gap-2.5">
+            <h2 id="review-title" className="text-[13.5px] font-semibold text-ink">
+              复习与卡片
+            </h2>
+            <span className="font-mono text-[10px] text-[#6F6F6A]">
+              待审 {summary?.pending_cards ?? 0} · 到期 {summary?.due_cards ?? 0} · 准备度{' '}
+              {readiness === null ? '—' : `${readiness}%`} · 累计复习{' '}
+              {summary?.total_reviews ?? 0}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭复习面板"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-[#F5F5F2] hover:text-ink"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1 border-b border-line px-4 py-2">
+          {(
+            [
+              { value: 'inbox', label: `待审收件箱 ${pending.length}` },
+              { value: 'review', label: `今日复习 ${queue.length}` },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setTab(option.value)}
+              aria-pressed={tab === option.value}
+              className={`h-7 rounded-md px-2.5 text-[11.5px] transition-colors ${
+                tab === option.value
+                  ? 'bg-ink text-white'
+                  : 'text-[#5C5C57] hover:bg-[#F4F4F1] hover:text-ink'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+          {error ? (
+            <span className="ml-auto truncate text-[11px] text-[#983434]" role="alert">
+              {error}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {tab === 'inbox' ? (
+            pending.length === 0 ? (
+              <p className="py-10 text-center text-[12px] text-muted">
+                收件箱是空的。深学模式中答错或查看解析后，卡片草稿会出现在这里。
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {pending.map((card) => {
+                  const edit = edits[card.id] ?? { front: card.front, back: card.back }
+                  return (
+                    <article
+                      key={card.id}
+                      className="rounded-lg border border-line bg-[#FCFCFA] p-3"
+                    >
+                      <label className="block text-[10px] font-medium tracking-[0.04em] text-[#6F6F6A]">
+                        正面 · 问题
+                      </label>
+                      <textarea
+                        value={edit.front}
+                        onChange={(event) =>
+                          setEdits((current) => ({
+                            ...current,
+                            [card.id]: { ...edit, front: event.target.value },
+                          }))
+                        }
+                        rows={2}
+                        className="mt-1 block w-full resize-y rounded-md border border-line bg-white px-2 py-1.5 text-[12.5px] leading-[1.6] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+                      />
+                      <label className="mt-2 block text-[10px] font-medium tracking-[0.04em] text-[#6F6F6A]">
+                        背面 · 答案
+                      </label>
+                      <textarea
+                        value={edit.back}
+                        onChange={(event) =>
+                          setEdits((current) => ({
+                            ...current,
+                            [card.id]: { ...edit, back: event.target.value },
+                          }))
+                        }
+                        rows={4}
+                        className="mt-1 block w-full resize-y rounded-md border border-line bg-white px-2 py-1.5 text-[12.5px] leading-[1.6] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+                      />
+                      {card.source.doc_name ? (
+                        <p className="mt-1.5 font-mono text-[9.5px] text-[#7C7C77]">
+                          {card.source.doc_name}
+                          {card.source.page ? ` · 第 ${card.source.page} 页` : ''}
+                          {card.source.session_id ? ' · 来自深学会话' : ''}
+                        </p>
+                      ) : null}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => savePending(card, true)}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-[11px] text-white transition-colors hover:bg-[#2E2E2E] disabled:opacity-40"
+                        >
+                          <Check size={12} aria-hidden="true" />
+                          保存并启用
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => savePending(card, false)}
+                          className="inline-flex h-7 items-center rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
+                        >
+                          仅保存
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => discard(card)}
+                          className="inline-flex h-7 items-center rounded-md px-2 text-[11px] text-[#983434] transition-colors hover:bg-[#FFF3F3] disabled:opacity-40"
+                        >
+                          弃用
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )
+          ) : currentCard ? (
+            <div className="mx-auto flex max-w-xl flex-col items-stretch gap-4 py-2">
+              <article className="rounded-lg border border-line bg-[#FCFCFA] p-4">
+                <p className="text-[10px] font-medium tracking-[0.04em] text-[#6F6F6A]">
+                  问题
+                </p>
+                <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-[1.7] text-ink">
+                  {currentCard.front}
+                </p>
+                {revealed ? (
+                  <>
+                    <p className="mt-4 text-[10px] font-medium tracking-[0.04em] text-[#6F6F6A]">
+                      答案
+                    </p>
+                    <p className="mt-1.5 whitespace-pre-wrap border-t border-line pt-3 text-[13px] leading-[1.75] text-[#2F2F2C]">
+                      {currentCard.back}
+                    </p>
+                    {currentCard.source.doc_name ? (
+                      <p className="mt-3 font-mono text-[9.5px] text-[#7C7C77]">
+                        {currentCard.source.doc_name}
+                        {currentCard.source.page
+                          ? ` · 第 ${currentCard.source.page} 页`
+                          : ''}
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
+              </article>
+
+              {!revealed ? (
+                <button
+                  type="button"
+                  onClick={() => setRevealed(true)}
+                  className="h-9 rounded-md bg-ink text-[12.5px] font-medium text-white transition-colors hover:bg-[#2E2E2E]"
+                >
+                  显示答案
+                </button>
+              ) : (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {RATING_OPTIONS.map((option) => (
+                    <button
+                      key={option.rating}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => rate(option.rating)}
+                      className={`h-9 rounded-md border text-[12px] font-medium transition-colors disabled:opacity-40 ${option.className}`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-[10.5px] text-[#6F6F6A]">
+                <span>
+                  {currentCard.fsrs
+                    ? `已复习 ${currentCard.fsrs.reps} 次 · 到期 ${formatDue(currentCard.fsrs.due)}`
+                    : ''}
+                </span>
+                {lastReviewed ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={undo}
+                    className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
+                  >
+                    <RotateCcw size={11} aria-hidden="true" />
+                    撤销上一次评分
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="py-10 text-center">
+              <p className="text-[12.5px] text-ink">今天没有到期卡片</p>
+              <p className="mt-1.5 text-[11.5px] text-muted">
+                启用收件箱中的卡片后，它们会按 FSRS 的间隔出现在这里。
+              </p>
+              {lastReviewed ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={undo}
+                  className="mt-4 inline-flex h-7 items-center gap-1 rounded-md border border-line px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
+                >
+                  <RotateCcw size={11} aria-hidden="true" />
+                  撤销上一次评分
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-[#FCFCFA] px-4 py-2.5">
+          <label
+            htmlFor="exam-date"
+            className="text-[11px] font-medium text-[#4A4A4A]"
+          >
+            考期
+          </label>
+          <input
+            id="exam-date"
+            type="date"
+            value={examDate}
+            onChange={(event) => setExamDate(event.target.value)}
+            className="h-7 rounded-md border border-line bg-white px-1.5 font-mono text-[11px] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => saveExam(false)}
+            className="h-7 rounded-md border border-line bg-white px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
+          >
+            保存
+          </button>
+          {deck?.exam_date ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => saveExam(true)}
+              className="h-7 rounded-md px-1.5 text-[11px] text-[#7C7C77] transition-colors hover:text-[#983434] disabled:opacity-40"
+            >
+              清除
+            </button>
+          ) : null}
+          <span className="ml-auto text-[10.5px] text-[#6F6F6A]">
+            {examDays === null
+              ? `目标保留率 ${Math.round((deck?.desired_retention ?? 0.85) * 100)}%`
+              : examDays >= 0
+                ? `距考试 ${examDays} 天 · 保留率 90% · 间隔上限 ${Math.max(1, Math.floor(examDays / 2))} 天`
+                : '考期已过'}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}

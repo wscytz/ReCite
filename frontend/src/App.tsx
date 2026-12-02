@@ -3,6 +3,7 @@ import type { ChangeEvent } from 'react'
 import { Loader2, X } from 'lucide-react'
 import {
   deleteDocument,
+  fetchReviewSummary,
   fetchStatus,
   listDocuments,
   reparseDocument,
@@ -24,6 +25,7 @@ const EpubViewer = lazy(() =>
 import { SettingsDialog } from './components/SettingsDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
+import { ReviewDialog } from './components/ReviewDialog'
 import type {
   ApiSettings,
   Chunk,
@@ -50,6 +52,8 @@ export default function App() {
   const [workerAlive, setWorkerAlive] = useState(true)
   const [highlight, setHighlight] = useState<HighlightTarget | null>(null)
   const [snip, setSnip] = useState<SnipAttachment | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewBadge, setReviewBadge] = useState(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -302,6 +306,22 @@ export default function App() {
     }
   }, [])
 
+  const refreshReviewBadge = useCallback(() => {
+    fetchReviewSummary()
+      .then((summary) => {
+        setReviewBadge(summary.pending_cards + summary.due_cards)
+      })
+      .catch(() => {
+        // The review panel shows its own error; the badge can stay quiet.
+      })
+  }, [])
+
+  useEffect(() => {
+    refreshReviewBadge()
+    const timer = window.setInterval(refreshReviewBadge, 60_000)
+    return () => window.clearInterval(timer)
+  }, [refreshReviewBadge])
+
   const handleSnip = useCallback((attachment: SnipAttachment) => {
     setSnip(attachment)
   }, [])
@@ -312,7 +332,11 @@ export default function App() {
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-paper">
-      <TopBar onOpenSettings={() => setSettingsOpen(true)} />
+      <TopBar
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenReview={() => setReviewOpen(true)}
+        reviewBadge={reviewBadge}
+      />
 
       {!workerAlive ? (
         <div
@@ -426,6 +450,12 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
         />
       ) : null}
+
+      <ReviewDialog
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        onChanged={refreshReviewBadge}
+      />
     </div>
   )
 }

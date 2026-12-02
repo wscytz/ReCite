@@ -121,6 +121,79 @@ export interface ChatMessage {
   attachment?: SnipAttachment
   streaming?: boolean
   error?: string
+  tutor?: TutorState
+}
+
+export type ChatMode = 'quick' | 'socratic'
+
+export type TutorPhase =
+  | 'diagnostic'
+  | 'scaffolding'
+  | 'retrieval_check'
+  | 'consolidation'
+  | 'complete'
+
+export type TutorVerdict = 'correct' | 'partial' | 'wrong'
+
+export interface TutorState {
+  session_id: string
+  state: TutorPhase
+  attempt_count: number
+  turns: number
+  topic: string
+  verdict: TutorVerdict | null
+  misconception: string | null
+}
+
+export type CardStatus = 'pending' | 'active' | 'suspended'
+
+export interface CardSource {
+  chunk_id?: string | null
+  doc_id?: string | null
+  doc_name?: string | null
+  page?: number | null
+  quote?: string | null
+  session_id?: string | null
+}
+
+export interface CardFsrs {
+  state: number
+  due: string | null
+  stability: number | null
+  difficulty: number | null
+  reps: number
+  retrievability: number | null
+}
+
+export interface ReviewCard {
+  id: string
+  deck_id: string
+  front: string
+  back: string
+  source: CardSource
+  status: CardStatus
+  created_at: string
+  updated_at: string
+  fsrs: CardFsrs | null
+}
+
+export interface Deck {
+  id: string
+  name: string
+  exam_date: string | null
+  desired_retention: number
+  active_cards?: number
+  due_cards?: number
+  readiness?: number | null
+}
+
+export interface ReviewSummary {
+  decks: Deck[]
+  pending_cards: number
+  due_cards: number
+  active_cards: number
+  total_reviews: number
+  generated_at: string
 }
 
 export interface HighlightTarget {

@@ -1,13 +1,19 @@
 import type {
   Annotation,
   ApiSettings,
+  CardStatus,
+  ChatMode,
   CitationMap,
+  Deck,
   DocumentDetail,
   DocumentMeta,
   MaterialKind,
+  ReviewCard,
+  ReviewSummary,
   ServerStatus,
   SnipAttachment,
   TocEntry,
+  TutorState,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -32,12 +38,14 @@ interface DocumentsResponse {
 
 type StreamEvent =
   | { type: 'citations'; data: CitationMap }
+  | { type: 'tutor'; data: TutorState }
   | { type: 'delta'; content: string }
   | { type: 'error'; message: string }
   | { type: 'done' }
 
 export interface ChatStreamHandlers {
   onCitations: (citations: CitationMap) => void
+  onTutor?: (state: TutorState) => void
   onDelta: (content: string) => void
   onError: (message: string) => void
   onDone: () => void
@@ -160,6 +168,10 @@ export interface ChatStreamParams {
   snip: SnipAttachment | null
   signal: AbortSignal
   handlers: ChatStreamHandlers
+  mode?: ChatMode
+  tutorSessionId?: string | null
+  forceReveal?: boolean
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
 export async function streamChat({
@@ -169,6 +181,10 @@ export async function streamChat({
   snip,
   signal,
   handlers,
+  mode = 'quick',
+  tutorSessionId = null,
+  forceReveal = false,
+  history = [],
 }: ChatStreamParams): Promise<void> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -190,6 +206,16 @@ export async function streamChat({
   const body: Record<string, unknown> = {
     doc_ids: docIds,
     question,
+    mode,
+  }
+  if (mode === 'socratic') {
+    body.force_reveal = forceReveal
+    if (tutorSessionId) {
+      body.tutor_session_id = tutorSessionId
+    }
+    if (history.length > 0) {
+      body.history = history
+    }
   }
   if (snip) {
     body.image_base64 = snip.imageBase64
@@ -237,6 +263,8 @@ export async function streamChat({
 
     if (event.type === 'citations') {
       handlers.onCitations(event.data)
+    } else if (event.type === 'tutor') {
+      handlers.onTutor?.(event.data)
     } else if (event.type === 'delta') {
       handlers.onDelta(event.content)
     } else if (event.type === 'error') {
@@ -306,6 +334,110 @@ export async function repairDiagram(
   }
   const body = (await response.json()) as { repaired: string | null }
   return body.repaired
+}
+
+export async function listCards(status?: CardStatus): Promise<ReviewCard[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  const response = await fetch(`${API_BASE}/api/cards${query}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { cards: ReviewCard[] }
+  return body.cards
+}
+
+export async function updateCard(
+  cardId: string,
+  patch: { front?: string; back?: string; status?: CardStatus },
+): Promise<ReviewCard> {
+  const response = await fetch(`${API_BASE}/api/cards/${encodeURIComponent(cardId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function deleteCard(cardId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/cards/${encodeURIComponent(cardId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function rateCard(
+  cardId: string,
+  rating: 1 | 2 | 3 | 4,
+  durationMs?: number,
+): Promise<ReviewCard> {
+  const response = await fetch(
+    `${API_BASE}/api/cards/${encodeURIComponent(cardId)}/review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating, duration_ms: durationMs }),
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function undoCardRating(cardId: string): Promise<ReviewCard> {
+  const response = await fetch(
+    `${API_BASE}/api/cards/${encodeURIComponent(cardId)}/undo`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function fetchReviewQueue(): Promise<ReviewCard[]> {
+  const response = await fetch(`${API_BASE}/api/review/queue`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { cards: ReviewCard[] }
+  return body.cards
+}
+
+export async function fetchReviewSummary(): Promise<ReviewSummary> {
+  const response = await fetch(`${API_BASE}/api/review/summary`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ReviewSummary
+}
+
+export async function updateDeck(
+  deckId: string,
+  patch: {
+    exam_date?: string | null
+    clear_exam_date?: boolean
+    desired_retention?: number
+  },
+): Promise<Deck> {
+  const response = await fetch(`${API_BASE}/api/decks/${encodeURIComponent(deckId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { deck: Deck }
+  return body.deck
 }
 
 export type { TocEntry }
