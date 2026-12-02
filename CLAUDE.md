@@ -121,6 +121,19 @@ citations → delta* → (error?) → done
 - Mermaid 渲染顺序固定：首词必须是合法图类型 → 解析 → 失败则把源码和报错交给轻量模型修复一次 → 仍失败则显示源码并可手动重试。
 - `localStorage` 只存 API 配置和上次展示文档；不要把 API Key 写入仓库或后端数据。
 
+### 10. 苏格拉底导师与复习调度
+
+- 问答有两种模式：`quick`（默认，与旧行为完全一致）与 `socratic`。只有 `socratic` 会读写导师会话。
+- 导师状态机固定为 `diagnostic → scaffolding → retrieval_check → consolidation`，另有 `complete` 终态。状态与 `attempt_count` 由后端代码维护，**不允许**交给模型或前端自行判断。
+- 硬约束写在代码里：`scaffolding` 且 `attempt_count < 2` 且未主动查看解析时，系统提示必须禁止透露最终结论；达到 2 次后只解除封锁，不强制揭示。
+- 模型用回复首行的机器可读行报告判定：`<<TUTOR verdict=correct|partial|wrong misconception=...>>`。后端必须在流式输出中剥掉这一行；解析失败时按“未判定”处理，状态保持不变。
+- SSE 顺序扩展为 `citations → tutor? → delta* → (error?) → done`。`tutor` 事件只在 `socratic` 模式出现，且必须排在第一条 `delta` 之前；`quick` 模式的事件序列不变。
+- 导师会话只保存教学状态（阶段、尝试次数、当前探测题、文档范围），不保存 API Key，也不承担登录会话职责；对话正文仍由前端随请求携带（最多 20 条）。
+- 卡片复习采用**只追加**日志：`reviews` 表只插入、不改写。误评撤销是追加一条 `op='undo'` 并指向被撤销的 `seq`；卡片当前 FSRS 状态永远由日志重放得出，不把重放结果当作唯一真相。
+- 卡片状态只允许 `pending`（待审收件箱）→ `active`（参与调度）/ `suspended`。只有 `active` 卡片进入复习队列与就绪度统计。
+- FSRS 参数：默认牌组追问保留率 0.85；距考试 30 天内自动改为 0.90，并把最大间隔截断为剩余天数的一半（至少 1 天）。学习/重学步长保持 1 天以内。
+- 考期、保留率与卡片内容属于用户数据，存 SQLite，不存 `localStorage`；`localStorage` 仍只放 API 配置与上次展示文档。
+
 ## 迭代纪律
 
 - 只修改当前任务严格需要的文件；加后端逻辑时不要顺手重写不相关 UI。
