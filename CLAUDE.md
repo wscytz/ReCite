@@ -121,6 +121,16 @@ citations → delta* → (error?) → done
 - Mermaid 渲染顺序固定：首词必须是合法图类型 → 解析 → 失败则把源码和报错交给轻量模型修复一次 → 仍失败则显示源码并可手动重试。
 - `localStorage` 只存 API 配置和上次展示文档；不要把 API Key 写入仓库或后端数据。
 
+### 9.5 交互实验沙箱（artifact 围栏）
+
+- 只有 ```artifact 围栏进入沙箱渲染；普通 Markdown、代码围栏与 mermaid/markmap 不走这条路。
+- 宿主固定为 `frontend/public/sandbox.html`；主页面用 `<iframe sandbox="allow-scripts" src="/sandbox.html">` 加载。**禁止**同时加 `allow-same-origin`，**禁止**把模型 HTML 注入主页面 DOM，**禁止**在主页面直接对模型输出用 `srcdoc`（会继承主页面的严格 CSP，且边界更差）。
+- 沙箱文档与包装文档都必须带零外联 CSP：`default-src 'none'`、`script-src 'unsafe-inline' blob:`、`style-src 'unsafe-inline'`、`img-src data: blob:`、`connect-src 'none'`、`frame-src 'none'`、`form-action 'none'`、`base-uri 'none'`、`object-src 'none'`、`worker-src 'none'`。
+- 注入的 bootstrap 只做三件事：拦截 `<a>` 点击、阻止表单提交、用 ResizeObserver 向父页面发送 `{type:'artifact-resize', height}`。
+- 父页面必须校验 `event.source === iframe.contentWindow`、消息类型与有限数值高度，并把高度限制在 120–900px；其他消息一律忽略。**禁止**根据沙箱消息执行跳转、写存储或改全局状态。
+- 模型输出必须自包含：无外部 URL / CDN / 远程图片 / 远程字体，无 localStorage / cookie / parent/top/opener / 表单 / 页面跳转，不依赖 `100vh`；引用角标写在围栏外的正文里。
+- 流式输出时未闭合的 artifact 围栏只显示「交互实验生成中」占位，绝不对半截 HTML 建 iframe。
+
 ### 10. 苏格拉底导师与复习调度
 
 - 问答有两种模式：`quick`（默认，与旧行为完全一致）与 `socratic`。只有 `socratic` 会读写导师会话。
