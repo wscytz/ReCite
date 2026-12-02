@@ -15,6 +15,8 @@
 | 检索 | LanceDB 全文固定 `base_tokenizer="icu"`；读前 `checkout_latest()`；不可用时回退 BM25。 |
 | 内容安全 | 生产页面由 FastAPI 下发 CSP；EPUB 内容在 foliate-js 的沙箱 iframe 中，禁止同时丢掉 `allow-scripts` 与 `allow-same-origin` 而不提供其他隔离。 |
 | 定位 | 每个分块与标注都带 W3C selector，并冗余保存 TextQuoteSelector。 |
+| 深学状态机 | 阶段固定 `diagnostic → scaffolding → retrieval_check → consolidation`（另有 `complete`）；尝试计数与答案封锁由后端维护；模型首行控制行 `<<TUTOR ...>>` 必须在流中剥离。 |
+| 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
 如果章程和代码不一致，以当前代码行为为准，先把章程补正再继续开发。
@@ -67,6 +69,8 @@ git reset --hard <good-sha>
 - [ ] 上传 `backend/tests/fixtures/reader-smoke.pdf`，等资料变为可用；问「候鸟迁徙」，回答带 `[c1]`。
 - [ ] 放大到约 150%，点击 `[c1]`：左侧滚到正确页，高亮框与原文段落对齐。
 - [ ] 上传一本 EPUB，等可用；问一个只在后一章出现的词，点击引用应换到对应章节。
+- [ ] 切到「深学」，问一个知识点：先出诊断题；回答后出现「引导」与尝试次数；点「查看解析并记入错题」，出现「修复」且卡片进入收件箱。
+- [ ] 打开「复习」：收件箱里保存并启用卡片，显示答案后评分一次，再撤销，确认卡片回到今日队列。
 - [ ] 提一个会输出 ```mermaid / ```markmap 的问题（或让模型画图），图表应渲染；断网时 Mermaid 修复合乎预期地失败并显示源码。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
@@ -105,6 +109,8 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 3. **搜不到**：确认资料 `index_state` 不为 `none`；全文检索需要 ICU 分词，中文双字词是回归测试项。索引坏了可调用一次全量重建（把 `lancedb/` 删掉后启动，或删除文档重新上传）。
 4. **EPUB 空白**：先看 CSP 控制台记录与资料状态；foliate 需要显式 `goToTextStart()` 才会渲染第一页。
 5. **图表不渲染**：Mermaid 会先首词校验，再尝试一次轻量模型修复；检查「轻量模型」配置与浏览器控制台。
+6. **深学状态不前进**：模型是否按首行输出 `<<TUTOR verdict=...>>`；没有控制行时后端按未判定处理，这是安全兜底。可先点「查看解析」继续，不要靠前端猜状态。
+7. **复习面板没有卡片**：只有深学答错或查看解析才会生成待审草稿；草稿要在收件箱保存并启用后才进入今日队列。
 
 ## 不要在没有迁移方案时动的东西
 
@@ -112,7 +118,9 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 | --- | --- |
 | 分块字段名与 `id` 格式 | 前端引用、导出、测试都按这些读取。 |
 | 引用键 `c1`–`c6` | 提示词、Markdown 解析、角标组件与导出之间的协议。 |
-| SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后。 |
+| SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；`tutor` 只能出现在 `citations` 之后、第一条 `delta` 之前，且仅限深学模式。 |
+| 导师阶段名与控制行 | 前端阶段标签、提示词拼装与状态迁移都按这些字符串判断；控制行必须在流中剥离。 |
+| `reviews` 的只追加语义 | 撤销必须是新行；改成 UPDATE/DELETE 会破坏无损重算与未来参数升级。 |
 | 资料颜色 `#2563EB` / `#D97706` | 角标、高亮框和资料库共同表达双色溯源。 |
 | SQLite schema | 走 `app/db.py` 的版本化迁移；不要原地改旧库结构。 |
 | Snip 字段名与 localStorage 键 | `image_base64`、`page`、`page_text`、`snip_doc_id` 是前后端契约；`justasimple-reader.api-settings`、`justasimple-reader.last-document` 改名会丢用户设置。 |

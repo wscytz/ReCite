@@ -2,7 +2,15 @@
 
 本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-当前版本（0.2.0）在原有引用闭环之上，把解析与索引移出请求路径，换上了持久化任务队列、LanceDB 混合检索、EPUB 阅读器、图表渲染与 W3C 标准定位。
+当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，以及基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度。
+
+## 0.3 版做了什么
+
+- **深学模式**：问答面板可切换「快查 / 深学」。深学把教学法写进后端状态机，而不是只赌一段提示词；状态固定为 `diagnostic → scaffolding → retrieval_check → consolidation`，另有 `complete` 终态。
+- **硬约束在代码里**：尝试次数由后端计数；未满 2 次且未主动查看解析时，系统提示禁止透露结论。模型用回复首行的控制行报告判定，后端在流式输出中剥掉它，浏览器永远看不到。
+- **误区沉淀**：答错且模型点出误区时，自动生成待审卡片草稿；点「查看解析并记入错题」后，完整解析会升级草稿而不是再建一张。卡片先进入分诊收件箱，人工保存/编辑/启用后才参与调度。
+- **FSRS-6**：`py-fsrs` 6.3 调度，评分 Again/Hard/Good/Easy。复习日志只追加；撤销是追加一条 `undo` 指向被撤销的记录，卡片状态永远由日志重放得出。
+- **考期感知**：给牌组设置考试日期后，距考试 30 天内自动改用 90% 目标保留率，并把最大间隔截断为剩余天数的一半；常规知识仍用 85%。顶部「复习」面板显示准备度、待审与到期数量。
 
 ## 0.2 版做了什么
 
@@ -49,6 +57,22 @@
 - ```markmap：用 Markdown 标题层级渲染思维导图。
 - 流式输出时未闭合的图表围栏不会对半截代码调用解析。
 
+### 深学与复习
+
+- 问答面板右上角切换「快查 / 深学」。快查保持原行为；深学先诊断，再逐步引导。
+- 四个教学状态由后端维护：
+  - `diagnostic`：针对当前知识点出一道轻量探测题，判断基线。
+  - `scaffolding`：用户作答后给提示或拆小问题；尝试次数未满 2 次且未主动查看解析时，代码强制禁止透露最终答案。
+  - `retrieval_check`：答对后换边界条件或反例再追一次，区分「碰巧猜对」与真正理解。
+  - `consolidation`：用户主动查看解析后给出完整解释，并把误区送进卡片收件箱。
+- 模型的判定写在回复首行（`<<TUTOR verdict=correct|partial|wrong misconception=...>>`），后端在流式输出中剥离；解析不到时按「未判定」处理，状态不前进。
+- 答错且点出误区会自动生成待审卡片；「查看解析并记入错题」会用完整解析升级同一张草稿，不会重复建卡。
+- 顶部「复习」打开复习面板：
+  - 待审收件箱：编辑正反面，保存并启用、仅保存或弃用；
+  - 今日复习：显示答案后按 重来 / 困难 / 良好 / 简单 评分，可撤销上一次评分；
+  - 考期与准备度：设置考试日期后展示距考天数、目标保留率与全牌组平均预测召回率。
+- FSRS 状态由只追加日志重放得到；撤销不会改历史行，而是追加一条 `undo`。误评、未来换参数都可以无损重算。
+
 ### 标注数据
 
 - `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
@@ -65,6 +89,7 @@
 | 后端控制面 | Python 3.14、FastAPI 0.165、Uvicorn、SQLite（WAL）、PyMuPDF |
 | 后台 Worker | 独立进程 + 每批次一次性子进程；Docling 2.155（版面模型）、LanceDB 0.42 |
 | 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25 |
+| 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
 | 存储 | SQLite `app.db`（元数据 / 分块 / 标注 / 任务）+ LanceDB 目录 + 原始文件 |
@@ -92,6 +117,8 @@ justasimple-reader/
 │       ├── index.py            # LanceDB 全文 / 混合检索
 │       ├── retrieval.py        # 索引优先、BM25 兜底
 │       ├── embeddings.py       # 可选的向量化
+│       ├── tutor.py            # 苏格拉底状态机与控制行剥离
+│       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
 │       ├── annotations.py      # W3C 选择器与校验
 │       ├── ingest.py           # PDF 原生文本层抽取与分块
@@ -103,6 +130,7 @@ justasimple-reader/
 │   │   │   ├── PdfViewer.tsx
 │   │   │   ├── EpubViewer.tsx  # foliate-js，CFI 跳转与高亮
 │   │   │   ├── DiagramBlock.tsx
+│   │   │   ├── ReviewDialog.tsx # 待审收件箱、今日复习、考期与准备度
 │   │   │   ├── DocumentLibrary.tsx
 │   │   │   └── ...
 │   │   └── foliate-js.d.ts
@@ -189,13 +217,14 @@ READER_DATA_DIR=
 
 ```text
 backend/data/                    # 可整体删除重建（会连原始文件一起删除）
-├── app.db                       # SQLite：文档、分块、标注、任务、设置
+├── app.db                       # SQLite：文档、分块、标注、任务、导师会话、卡片、复习日志
 ├── docs/<doc_id>/source.pdf|source.epub
 └── lancedb/                     # 检索索引，可由 app.db 重建
 ```
 
 - 分块字段保持 `id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；EPUB 分块额外带 `cfi` 与 `heading`。
 - 0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次；旧文件原样保留，不原地改写。
+- 0.3 的导师会话、卡片、牌组与复习日志通过 SQLite 版本迁移自动建表，已有资料与标注不受影响。
 - 从 0.1 升级：直接启动即可自动导入。想彻底重来时，停服务后删除 `backend/data/app.db*`、`backend/data/lancedb/` 与 `backend/data/docs/*`，重新上传。
 
 ## API
@@ -212,19 +241,34 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
 | `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
-| `POST /api/chat` | 跨勾选资料检索 + 可选视觉输入 + 流式回答 |
+| `POST /api/chat` | 跨勾选资料检索 + 可选视觉输入 + 流式回答；`mode=quick|socratic` |
 | `POST /api/diagrams/repair` | 图表语法的一次修复尝试（轻量模型） |
+| `POST /api/tutor/sessions` | 显式创建导师会话（聊天中也可隐式创建） |
+| `GET /api/cards?status=` | 卡片列表（`pending` / `active` / `suspended`） |
+| `POST /api/cards` | 新建卡片（默认进入待审收件箱） |
+| `PATCH /api/cards/{id}` | 编辑正反面或切换状态（启用 / 暂停） |
+| `DELETE /api/cards/{id}` | 删除待审卡片 |
+| `POST /api/cards/{id}/review` | 提交评分 1–4（Again/Hard/Good/Easy） |
+| `POST /api/cards/{id}/undo` | 追加撤销记录并重放卡片状态 |
+| `GET /api/review/queue` | 当前到期卡片 |
+| `GET /api/review/summary` | 待审、到期、活跃卡片、准备度与牌组信息 |
+| `GET /api/decks` / `PATCH /api/decks/{id}` | 牌组列表 / 设置考期与目标保留率 |
 
-`/api/chat` 的 SSE 事件顺序不变：
+`/api/chat` 的 SSE 事件顺序：
+
+```text
+citations → tutor? → delta* → (error?) → done
+```
 
 ```text
 data: {"type":"citations","data":{"c1":{...chunk...},"c2":{...chunk...}}}
+data: {"type":"tutor","data":{"session_id":"tut_...","state":"scaffolding","attempt_count":1,...}}
 data: {"type":"delta","content":"根据资料，……"}
 data: {"type":"error","message":"模型调用失败：……"}
 data: {"type":"done"}
 ```
 
-`citations` 永远是第一条事件；失败时保留已输出内容并发送 `error`，最后仍发送 `done`。所选资料全部未就绪时返回 409。
+`citations` 永远是第一条事件。`tutor` 只在 `mode=socratic` 时出现，且一定在第一条 `delta` 之前；快查模式仍是原来的 `citations → delta* → (error?) → done`。失败时保留已输出内容并发送 `error`，最后仍发送 `done`。所选资料全部未就绪时返回 409。
 
 ## 检索说明
 
@@ -245,13 +289,16 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、API 生命周期与 SSE 顺序。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、API 生命周期与 SSE 顺序。
 
 ## 已知边界
 
 - 公式默认不转 LaTeX：Docling 的公式模型额外约 600 MB，实测从 0.48 秒/页降到 5.8 秒/页。公式区域仍有坐标；用框选提问阅读公式。需要 LaTeX 时设 `DOCLING_FORMULA=true`。
 - EPUB 的 CFI 由独立校验器与浏览器实测覆盖，但极端排版（固定版式、脚注弹层）尚未逐本验证；引文选择器用于兜底重定位。
 - 标注目前是数据与 API 层，界面只展示由引用触发的临时高亮；标注的创建/管理界面在后续版本。
+- 深学的判定依赖模型遵守首行控制行协议；模型不输出时后端按「未判定」处理，状态不会前进，用户仍可手动查看解析。
+- 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
+- 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
 
@@ -283,4 +330,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住：解析不丢坐标、中文混合检索、引用可回跳高亮、图表稳定渲染、后台任务可恢复。后续按路线图推进：苏格拉底导师状态机与快查/深学双轨（Phase 2）、FSRS 记忆与卡片分诊（Phase 2）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
+Phase 1 的承重柱已经立住；Phase 2 的主动学习闭环先落地了苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱与考期就绪度。后续按路线图推进：零外联沙箱交互实验与声明式组件目录（Phase 2 余下部分）、FSRS 个性化参数优化器与学习统计看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
