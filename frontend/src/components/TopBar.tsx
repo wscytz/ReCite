@@ -1,0 +1,29 @@
+import { BookOpen, Settings2 } from 'lucide-react'
+
+interface TopBarProps {
+  onOpenSettings: () => void
+}
+
+export function TopBar({ onOpenSettings }: TopBarProps) {
+  return (
+    <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-line bg-white px-4 sm:px-5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-ink text-white">
+          <BookOpen size={13} strokeWidth={2.1} aria-hidden="true" />
+        </span>
+        <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
+          Just a Simple Reader
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] hover:text-ink"
+      >
+        <Settings2 size={14} strokeWidth={1.9} aria-hidden="true" />
+        <span>API 设置</span>
+      </button>
+    </header>
+  )
+}
