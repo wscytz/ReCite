@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import paths
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT_MS = 5_000
 
 _migrate_lock = threading.Lock()
@@ -103,6 +103,62 @@ _MIGRATIONS: list[tuple[int, str]] = [
             id      INTEGER PRIMARY KEY CHECK (id = 1),
             seen_at TEXT NOT NULL
         );
+        """,
+    ),
+    (
+        2,
+        """
+        CREATE TABLE tutor_sessions (
+            id            TEXT PRIMARY KEY,
+            doc_ids_json  TEXT NOT NULL DEFAULT '[]',
+            state         TEXT NOT NULL DEFAULT 'diagnostic',
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            turns         INTEGER NOT NULL DEFAULT 0,
+            topic         TEXT NOT NULL DEFAULT '',
+            probe         TEXT NOT NULL DEFAULT '',
+            misconception TEXT,
+            source_json   TEXT NOT NULL DEFAULT '{}',
+            created_at    TEXT NOT NULL,
+            updated_at    TEXT NOT NULL
+        );
+
+        CREATE TABLE decks (
+            id                TEXT PRIMARY KEY,
+            name              TEXT NOT NULL,
+            exam_date         TEXT,
+            desired_retention REAL NOT NULL DEFAULT 0.85,
+            created_at        TEXT NOT NULL
+        );
+
+        CREATE TABLE cards (
+            id          TEXT PRIMARY KEY,
+            deck_id     TEXT NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+            front       TEXT NOT NULL,
+            back        TEXT NOT NULL,
+            source_json TEXT NOT NULL DEFAULT '{}',
+            status      TEXT NOT NULL DEFAULT 'pending',
+            created_at  TEXT NOT NULL,
+            updated_at  TEXT NOT NULL,
+            fsrs_json   TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX cards_status ON cards (status, created_at);
+
+        -- Append-only review log. An undo row never mutates the review it
+        -- voids; replay skips reviews targeted by a later undo row.
+        CREATE TABLE reviews (
+            seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+            card_id      TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+            op           TEXT NOT NULL DEFAULT 'review',
+            target_seq   INTEGER,
+            rating       INTEGER,
+            reviewed_at  TEXT NOT NULL,
+            duration_ms  INTEGER,
+            context_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX reviews_card ON reviews (card_id, seq);
+
+        INSERT INTO decks (id, name, exam_date, desired_retention, created_at)
+        VALUES ('default', '默认牌组', NULL, 0.85, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         """,
     ),
 ]

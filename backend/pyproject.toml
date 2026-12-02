@@ -1,7 +1,7 @@
 [project]
 name = "justasimple-reader-backend"
-version = "0.2.0"
-description = "Local-first source-linked reader: FastAPI control plane, persistent job queue, hybrid retrieval."
+version = "0.3.0"
+description = "Local-first source-linked reader: FastAPI control plane, persistent job queue, hybrid retrieval, Socratic tutor and FSRS review."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.165.0",
@@ -15,6 +15,7 @@ dependencies = [
     "lancedb==0.42.1",
     "litellm==1.112.0",
     "lxml>=6.0",
+    "fsrs==6.3.4",
 ]
 
 [dependency-groups]

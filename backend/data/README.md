@@ -4,7 +4,7 @@
 
 ```text
 backend/data/
-├── app.db                    # SQLite（WAL）：文档、分块、标注、任务、设置
+├── app.db                    # SQLite（WAL）：文档、分块、标注、任务、导师会话、卡片、复习日志
 ├── docs/<doc_id>/
 │   └── source.pdf|source.epub
 └── lancedb/                  # 检索索引，可由 app.db 与原始文件重建

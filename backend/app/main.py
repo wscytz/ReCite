@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import annotations, db, embeddings, handlers, jobs, parsers, store
+from . import annotations, cards, db, embeddings, handlers, jobs, parsers, store, tutor
 from .llm import (
     SnipContext,
     base_url_is_valid,
@@ -38,7 +38,14 @@ from .llm import (
 )
 from .paths import BACKEND_DIR, PROJECT_DIR
 from .retrieval import retrieve_top_chunks
-from .schemas import ChatRequest
+from .schemas import (
+    CardCreateRequest,
+    CardReviewRequest,
+    CardUpdateRequest,
+    ChatRequest,
+    DeckUpdateRequest,
+    TutorSessionRequest,
+)
 
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
 
@@ -294,6 +301,151 @@ async def delete_annotation(doc_id: str, annotation_id: str) -> Response:
     return Response(status_code=204)
 
 
+# --- tutor sessions, cards and review ---------------------------------------
+
+
+@app.post("/api/tutor/sessions", status_code=201)
+async def create_tutor_session(body: TutorSessionRequest) -> dict[str, Any]:
+    ready_ids: list[str] = []
+    for doc_id in dict.fromkeys(body.doc_ids):
+        try:
+            document = store.load_document(doc_id)
+        except store.DocumentNotFound as exc:
+            raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
+        if document["status"] == "ready":
+            ready_ids.append(doc_id)
+    if not ready_ids:
+        raise HTTPException(status_code=409, detail="所选资料还没有解析完成。")
+    session = tutor.create_session(ready_ids, body.question)
+    return {"session": tutor.payload(session)}
+
+
+@app.get("/api/cards")
+async def get_cards(status: str | None = None) -> dict[str, Any]:
+    try:
+        return {"cards": cards.list_cards(status)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/cards", status_code=201)
+async def create_card(body: CardCreateRequest) -> dict[str, Any]:
+    try:
+        card = cards.create_card(
+            front=body.front,
+            back=body.back,
+            source=body.source,
+            status=body.status,
+            deck_id=body.deck_id,
+        )
+    except cards.DeckNotFound as exc:
+        raise HTTPException(status_code=404, detail="牌组不存在。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"card": card}
+
+
+@app.patch("/api/cards/{card_id}")
+async def update_card(card_id: str, body: CardUpdateRequest) -> dict[str, Any]:
+    try:
+        card = cards.update_card(
+            card_id,
+            front=body.front,
+            back=body.back,
+            status=body.status,
+            deck_id=body.deck_id,
+        )
+    except (cards.CardNotFound, cards.DeckNotFound) as exc:
+        raise HTTPException(status_code=404, detail="卡片或牌组不存在。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"card": card}
+
+
+@app.delete("/api/cards/{card_id}", status_code=204)
+async def remove_card(card_id: str) -> Response:
+    try:
+        cards.delete_card(card_id)
+    except cards.CardNotFound as exc:
+        raise HTTPException(status_code=404, detail="卡片不存在。") from exc
+    except cards.CardStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+@app.post("/api/cards/{card_id}/review")
+async def review_card(card_id: str, body: CardReviewRequest) -> dict[str, Any]:
+    try:
+        card = cards.review_card(card_id, body.rating, duration_ms=body.duration_ms)
+    except cards.CardNotFound as exc:
+        raise HTTPException(status_code=404, detail="卡片不存在。") from exc
+    except cards.CardStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"card": card}
+
+
+@app.post("/api/cards/{card_id}/undo")
+async def undo_card_review(card_id: str) -> dict[str, Any]:
+    try:
+        card = cards.undo_review(card_id)
+    except cards.CardNotFound as exc:
+        raise HTTPException(status_code=404, detail="卡片不存在。") from exc
+    except cards.CardStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"card": card}
+
+
+@app.get("/api/review/queue")
+async def get_review_queue(deck_id: str | None = None, limit: int = 50) -> dict[str, Any]:
+    return {"cards": cards.review_queue(deck_id=deck_id, limit=limit)}
+
+
+@app.get("/api/review/summary")
+async def get_review_summary() -> dict[str, Any]:
+    return cards.summary()
+
+
+@app.get("/api/decks")
+async def get_decks() -> dict[str, Any]:
+    return {
+        "decks": [
+            {
+                "id": deck.id,
+                "name": deck.name,
+                "exam_date": deck.exam_date,
+                "desired_retention": deck.desired_retention,
+            }
+            for deck in cards.list_decks()
+        ]
+    }
+
+
+@app.patch("/api/decks/{deck_id}")
+async def patch_deck(deck_id: str, body: DeckUpdateRequest) -> dict[str, Any]:
+    try:
+        deck = cards.update_deck(
+            deck_id,
+            name=body.name,
+            exam_date=body.exam_date,
+            clear_exam_date=body.clear_exam_date,
+            desired_retention=body.desired_retention,
+        )
+    except cards.DeckNotFound as exc:
+        raise HTTPException(status_code=404, detail="牌组不存在。") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "deck": {
+            "id": deck.id,
+            "name": deck.name,
+            "exam_date": deck.exam_date,
+            "desired_retention": deck.desired_retention,
+        }
+    }
+
+
 # --- chat -------------------------------------------------------------------
 
 
@@ -325,8 +477,28 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
             detail="所选资料还在解析中，请稍候再问。" if busy else "所选资料解析失败，请在资料库中查看原因。",
         )
 
+    # A socratic answer can be a short "不知道" or "靠太阳". Retrieval must
+    # follow the knowledge point (the session topic), not the bare answer,
+    # otherwise the turn dies on an empty result set.
+    tutor_session: tutor.TutorSession | None = None
+    if body.mode == "socratic" and body.tutor_session_id:
+        try:
+            tutor_session = tutor.load_session(body.tutor_session_id)
+        except tutor.SessionNotFound as exc:
+            raise HTTPException(
+                status_code=404, detail="导师会话不存在，请开始新的深学会话。"
+            ) from exc
+
+    retrieval_query = body.question
+    if (
+        tutor_session is not None
+        and tutor_session.state != "complete"
+        and tutor_session.topic
+    ):
+        retrieval_query = f"{tutor_session.topic} {body.question}"
+
     try:
-        sources = await retrieve_top_chunks(ready_ids, body.question)
+        sources = await retrieve_top_chunks(ready_ids, retrieval_query)
     except (store.DocumentNotFound, OSError) as exc:
         raise HTTPException(status_code=422, detail="资料索引缺失，请重新解析该资料。") from exc
 
@@ -350,6 +522,23 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
 
     messages = build_messages(body.question, list(citations.items()), snip_context)
 
+    tutor_kind = ""
+    phase_before = ""
+    if body.mode == "socratic" and (sources or snip_context is not None):
+        if tutor_session is None:
+            tutor_session = tutor.create_session(ready_ids, body.question)
+        tutor_session, tutor_kind, phase_before = tutor.begin_turn(
+            tutor_session,
+            question=body.question,
+            force_reveal=body.force_reveal,
+        )
+        messages = tutor.build_tutor_messages(
+            messages,
+            tutor_session,
+            tutor_kind,
+            [turn.model_dump() for turn in body.history],
+        )
+
     async def event_stream():
         yield _sse({"type": "citations", "data": citations})
 
@@ -358,22 +547,83 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
             yield _sse({"type": "done"})
             return
 
+        nonlocal_tutor = tutor_session
+        if nonlocal_tutor is not None and tutor_kind in {"probe", "reveal"}:
+            yield _sse(
+                {"type": "tutor", "data": tutor.payload(nonlocal_tutor)}
+            )
+
         answer_stream = stream_completion(config, messages)
+        answer_parts: list[str] = []
+        control = tutor.ControlLine() if tutor_kind == "answer" else None
+        decided = control is None
+        verdict: str | None = None
+        misconception: str | None = None
+        stream_error: str | None = None
+
         try:
             async for text in answer_stream:
                 if await request.is_disconnected():
                     return
-                yield _sse({"type": "delta", "content": text})
+                if control is not None and not decided:
+                    visible = control.feed(text)
+                    if control.done:
+                        decided = True
+                        verdict = control.verdict
+                        misconception = control.misconception
+                        nonlocal_tutor = tutor.apply_verdict(
+                            nonlocal_tutor, phase_before, verdict, misconception
+                        )
+                        yield _sse(
+                            {
+                                "type": "tutor",
+                                "data": tutor.payload(nonlocal_tutor, verdict),
+                            }
+                        )
+                    if visible:
+                        answer_parts.append(visible)
+                        yield _sse({"type": "delta", "content": visible})
+                else:
+                    answer_parts.append(text)
+                    yield _sse({"type": "delta", "content": text})
         except Exception as exc:
             logger.warning("LLM stream failed: %s", exc.__class__.__name__)
-            yield _sse(
-                {
-                    "type": "error",
-                    "message": "模型调用失败：" + safe_error_message(exc, config.api_key),
-                }
-            )
+            stream_error = "模型调用失败：" + safe_error_message(exc, config.api_key)
         finally:
             await answer_stream.aclose()
+
+        if control is not None and not decided:
+            rest = control.flush()
+            decided = True
+            verdict = control.verdict
+            misconception = control.misconception
+            nonlocal_tutor = tutor.apply_verdict(
+                nonlocal_tutor, phase_before, verdict, misconception
+            )
+            yield _sse(
+                {"type": "tutor", "data": tutor.payload(nonlocal_tutor, verdict)}
+            )
+            if rest:
+                answer_parts.append(rest)
+                yield _sse({"type": "delta", "content": rest})
+
+        if nonlocal_tutor is not None:
+            answer = "".join(answer_parts).strip()
+            try:
+                nonlocal_tutor = tutor.finish_turn(nonlocal_tutor, answer)
+                _maybe_save_tutor_card(
+                    nonlocal_tutor,
+                    tutor_kind,
+                    verdict,
+                    misconception,
+                    answer,
+                    sources,
+                )
+            except Exception:
+                logger.exception("Could not finish tutor turn")
+
+        if stream_error:
+            yield _sse({"type": "error", "message": stream_error})
 
         yield _sse({"type": "done"})
 
@@ -461,6 +711,63 @@ def _page_text_from_chunks(doc_id: str, page: int) -> str:
 def _sse(payload: dict) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return f"data: {encoded}\n\n"
+
+
+def _tutor_card_source(session: tutor.TutorSession, sources: list[dict[str, Any]]) -> dict[str, Any]:
+    source: dict[str, Any] = {"session_id": session.id}
+    if sources:
+        chunk = sources[0]
+        source.update(
+            {
+                "chunk_id": chunk.get("id"),
+                "doc_id": chunk.get("doc_id"),
+                "doc_name": chunk.get("doc_name"),
+                "page": chunk.get("page"),
+                "quote": str(chunk.get("text") or "")[:400],
+            }
+        )
+    return source
+
+
+def _maybe_save_tutor_card(
+    session: tutor.TutorSession,
+    kind: str,
+    verdict: str | None,
+    misconception: str | None,
+    answer: str,
+    sources: list[dict[str, Any]],
+) -> None:
+    """Turn a revealed explanation or a named misconception into an inbox card."""
+
+    front = (session.probe or session.topic).strip()
+    if not front:
+        return
+    source = _tutor_card_source(session, sources)
+    if kind == "reveal":
+        if not answer:
+            return
+        back = answer
+    elif kind == "answer" and verdict == "wrong" and misconception:
+        quote = str(source.get("quote") or "").strip()
+        if quote:
+            where = f"{source.get('doc_name') or '资料'} · 第 {source.get('page')} 页"
+            back = f"待补充：{misconception}\n\n资料原文：{quote}（{where}）"
+        else:
+            back = f"待补充：{misconception}"
+    else:
+        return
+
+    for existing in cards.list_cards("pending", limit=500):
+        if (
+            existing["source"].get("session_id") == session.id
+            and existing["front"] == front
+        ):
+            # A wrong-answer draft already sits in the inbox; the revealed
+            # explanation upgrades it instead of creating a duplicate.
+            if kind == "reveal":
+                cards.update_card(existing["id"], back=back)
+            return
+    cards.create_card(front=front, back=back, source=source, status="pending")
 
 
 # --- diagram repair ---------------------------------------------------------

@@ -243,3 +243,112 @@ def test_legacy_documents_are_imported_on_startup(tmp_path: Path) -> None:
     with TestClient(main_module.app) as test_client:
         listed = test_client.get("/api/documents").json()["documents"]
     assert listed and listed[0]["name"] == "旧资料.pdf" and listed[0]["status"] == "ready"
+
+
+def test_socratic_chat_walks_the_state_machine_and_drafts_a_card(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+
+    async def fake_stream(config, messages):
+        system = str(messages[0]["content"])
+        if "本轮是诊断定级" in system:
+            yield "先猜一下：候鸟靠什么判断方向？"
+        elif "用户已作答" in system:
+            yield "<<TUTOR verdict=wrong miscon"
+            yield "ception=忽略地磁场>>\n\n先看提示："
+            yield "太阳和星星都可能是线索。"
+        else:
+            yield "解析：候鸟利用地磁场与太阳定位。 [c1]"
+
+    monkeypatch.setattr(main_module, "stream_completion", fake_stream)
+    base = {
+        "doc_ids": [document["id"]],
+        "mode": "socratic",
+        "base_url": "http://127.0.0.1:9/v1",
+        "model": "stub-model",
+    }
+
+    # 1. The topic question produces a diagnostic probe, not an answer.
+    probe_events = sse_events(client, {**base, "question": "候鸟迁徙"})
+    assert [event["type"] for event in probe_events] == ["citations", "tutor", "delta", "done"]
+    tutor_state = probe_events[1]["data"]
+    assert tutor_state["state"] == "diagnostic" and tutor_state["attempt_count"] == 0
+    session_id = tutor_state["session_id"]
+    assert "靠什么判断方向" in probe_events[2]["content"]
+
+    # 2. The answer turn carries the verdict line; the browser never sees it.
+    answer_events = sse_events(
+        client,
+        {
+            **base,
+            "question": "靠太阳",
+            "tutor_session_id": session_id,
+            "history": [
+                {"role": "user", "content": "候鸟迁徙"},
+                {"role": "assistant", "content": "先猜一下：候鸟靠什么判断方向？"},
+            ],
+        },
+    )
+    assert [event["type"] for event in answer_events] == [
+        "citations",
+        "tutor",
+        "delta",
+        "delta",
+        "done",
+    ]
+    answer_state = answer_events[1]["data"]
+    assert answer_state["state"] == "scaffolding"
+    assert answer_state["attempt_count"] == 1
+    assert answer_state["verdict"] == "wrong"
+    assert answer_state["misconception"] == "忽略地磁场"
+    visible = "".join(
+        event["content"] for event in answer_events if event["type"] == "delta"
+    )
+    assert "<<TUTOR" not in visible and visible.startswith("先看提示")
+
+    # 3. Reveal writes the explanation into the pending triage inbox.
+    reveal_events = sse_events(
+        client,
+        {
+            **base,
+            "question": "请查看解析并记入错题",
+            "tutor_session_id": session_id,
+            "force_reveal": True,
+        },
+    )
+    assert reveal_events[1]["type"] == "tutor"
+    assert reveal_events[1]["data"]["state"] == "consolidation"
+    pending = client.get("/api/cards", params={"status": "pending"}).json()["cards"]
+    assert len(pending) == 1
+    assert "靠什么判断方向" in pending[0]["front"]
+    assert "解析：候鸟利用地磁场" in pending[0]["back"]
+    assert pending[0]["source"]["doc_id"] == document["id"]
+
+    # 4. Approving the card makes it schedulable; the queue sees it as due.
+    approved = client.patch(
+        f"/api/cards/{pending[0]['id']}", json={"status": "active"}
+    ).json()["card"]
+    assert approved["status"] == "active" and approved["fsrs"]["reps"] == 0
+    queue = client.get("/api/review/queue").json()["cards"]
+    assert [item["id"] for item in queue] == [pending[0]["id"]]
+    summary = client.get("/api/review/summary").json()
+    assert summary["pending_cards"] == 0 and summary["active_cards"] == 1
+    assert summary["due_cards"] == 1
+
+    # 5. Rating moves the card; undo restores it by replaying the log.
+    rated = client.post(f"/api/cards/{pending[0]['id']}/review", json={"rating": 3}).json()["card"]
+    assert rated["fsrs"]["reps"] == 1
+    restored = client.post(f"/api/cards/{pending[0]['id']}/undo").json()["card"]
+    assert restored["fsrs"]["reps"] == 0
+
+
+def test_tutor_session_endpoint_validates_scope(client: TestClient) -> None:
+    document = upload(client).json()["document"]
+    response = client.post(
+        "/api/tutor/sessions",
+        json={"doc_ids": [document["id"]], "question": "候鸟"},
+    )
+    assert response.status_code == 409
+    assert client.post("/api/tutor/sessions", json={"doc_ids": ["nope"]}).status_code == 404

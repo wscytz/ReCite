@@ -45,8 +45,19 @@ def test_initialize_is_idempotent_and_uses_wal() -> None:
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations")]
-    assert {"documents", "chunks", "annotations", "jobs", "settings", "worker_heartbeat"} <= tables
-    assert versions == [db.SCHEMA_VERSION]
+    assert {
+        "documents",
+        "chunks",
+        "annotations",
+        "jobs",
+        "settings",
+        "worker_heartbeat",
+        "tutor_sessions",
+        "decks",
+        "cards",
+        "reviews",
+    } <= tables
+    assert versions == list(range(1, db.SCHEMA_VERSION + 1))
 
 
 def test_concurrent_startup_from_two_processes_is_safe() -> None:
@@ -55,7 +66,7 @@ def test_concurrent_startup_from_two_processes_is_safe() -> None:
     processes = [subprocess.Popen([sys.executable, "-c", code], cwd=store.paths.BACKEND_DIR) for _ in range(2)]
     assert all(process.wait(timeout=60) == 0 for process in processes)
     with db.connect() as connection:
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == db.SCHEMA_VERSION
 
 
 def test_create_then_list_and_load() -> None:

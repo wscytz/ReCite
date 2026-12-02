@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any, Literal
+
 from pydantic import BaseModel, Field, field_validator
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
 
 
 class ChatRequest(BaseModel):
@@ -11,6 +18,13 @@ class ChatRequest(BaseModel):
     doc_id: str | None = Field(default=None, max_length=64)
     doc_ids: list[str] = Field(default_factory=list, max_length=100)
     question: str = Field(min_length=1, max_length=4000)
+
+    # quick: the original answer machine. socratic: the tutor FSM; the
+    # session id comes back in the tutor SSE event and is echoed next turn.
+    mode: Literal["quick", "socratic"] = "quick"
+    tutor_session_id: str | None = Field(default=None, max_length=64)
+    force_reveal: bool = False
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
     # Optional Snip-to-Ask payload. image_base64 contains raw PNG base64 or a
     # data:image/png URL; page_text is the frontend-extracted text of that page.
@@ -30,3 +44,35 @@ class ChatRequest(BaseModel):
         if not value:
             raise ValueError("问题不能为空")
         return value
+
+
+class TutorSessionRequest(BaseModel):
+    doc_ids: list[str] = Field(min_length=1, max_length=100)
+    question: str = Field(default="", max_length=4000)
+
+
+class CardCreateRequest(BaseModel):
+    front: str = Field(min_length=1, max_length=8000)
+    back: str = Field(min_length=1, max_length=8000)
+    source: dict[str, Any] = Field(default_factory=dict)
+    deck_id: str = Field(default="default", max_length=64)
+    status: Literal["pending", "active"] = "pending"
+
+
+class CardUpdateRequest(BaseModel):
+    front: str | None = Field(default=None, max_length=8000)
+    back: str | None = Field(default=None, max_length=8000)
+    status: Literal["pending", "active", "suspended"] | None = None
+    deck_id: str | None = Field(default=None, max_length=64)
+
+
+class CardReviewRequest(BaseModel):
+    rating: int = Field(ge=1, le=4)
+    duration_ms: int | None = Field(default=None, ge=0, le=600_000)
+
+
+class DeckUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    exam_date: str | None = Field(default=None, max_length=10)
+    clear_exam_date: bool = False
+    desired_retention: float | None = Field(default=None, ge=0.70, le=0.98)
