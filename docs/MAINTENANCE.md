@@ -1,24 +1,40 @@
 # 维护守则
 
-这个仓库是本地单人使用的学习工具，不是要长期扩张的产品。维护的目标只有两个：真实阅读时能打开、引用能对得上。下面五条习惯都是为了以最低成本守住这两点。
+这个仓库是本地单人使用的学习工具，不是要长期扩张的产品。维护目标只有两个：真实阅读时能打开，引用能对得上。下面五条习惯都是为了以最低成本守住这两点。
 
-## 1. 先读 `CLAUDE.md`，守住五条契约
+## 1. 先读 `CLAUDE.md`，守住契约
 
-根目录的 `CLAUDE.md` 是项目章程。它说明这个工具为谁做、哪些行为不能变。改代码前先读一遍；确实需要改契约时，先改章程并写清迁移方式，再动代码。它主要保护以下五件事：
+根目录的 `CLAUDE.md` 是项目章程。改代码前先读一遍；确实需要改契约时，先改章程并写清迁移方式，再动代码。当前受保护的部分：
 
 | 契约 | 当前约定 |
 | --- | --- |
-| 归一化 bbox | `[left, top, right, bottom]`，以页面左上角为原点，按页宽/页高归一化到 `0.0–1.0`，保留 4 位小数。一个 Chunk 保留每个原始文本块的矩形，双栏页不能合并成一个跨栏大矩形；合并只在页内进行。 |
-| SSE 顺序 | `citations` 永远是第一条事件；随后是若干 `delta`；模型失败时发 `error`；最后一定发 `done`，失败时也一样。前端和导出都依赖这个顺序。 |
-| 本地 PDF worker | PDF.js worker 通过 Vite 的 `?url` 从本地包打进构建；CMap、标准字体、WASM、ICC 由 `frontend/scripts/copy-pdf-assets.mjs` 复制到 `frontend/public/pdfjs/`，页面从 `/pdfjs/` 读取。全部本地加载，不接 CDN。 |
-| 数据布局 | `backend/data/docs/<doc_id>/` 下固定为 `source.pdf`、`meta.json`、`chunks.json`。`doc_id` 是 12 位小写十六进制；`kind` 只有 `textbook` / `reference`，缺失时按 `textbook` 兼容读取。 |
-| 多资料与 Snip 字段 | `ChatRequest.doc_ids` 是当前检索范围，所有勾选资料合成一个 BM25 语料，Top-6 映射为 `c1`–`c6`；`doc_id` 只保留单资料兼容。Snip 请求字段固定为 `image_base64`、`page`、`page_text`、`snip_doc_id`，与 `question` 一起提交。前后端共用这些字段名。 |
+| 归一化 bbox | `[left, top, right, bottom]`，左上角原点，按页宽/页高归一化到 `0.0–1.0`，4 位小数。每个原始文本块一个矩形，双栏页不能合并。 |
+| 分块字段 | `id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；EPUB 额外 `cfi`、`heading`。`id` 为 `{doc_id}_p{page}_{序号}`。 |
+| SSE 顺序 | `citations` 第一条；随后 `delta`；失败时 `error`；最后一定 `done`。 |
+| 任务队列 | 解析与建索引只在 Worker 里；任务可重入、按页检查点、失败写清原因。 |
+| 检索 | LanceDB 全文固定 `base_tokenizer="icu"`；读前 `checkout_latest()`；不可用时回退 BM25。 |
+| 内容安全 | 生产页面由 FastAPI 下发 CSP；EPUB 内容在 foliate-js 的沙箱 iframe 中，禁止同时丢掉 `allow-scripts` 与 `allow-same-origin` 而不提供其他隔离。 |
+| 定位 | 每个分块与标注都带 W3C selector，并冗余保存 TextQuoteSelector。 |
+| 卡片跳原文 | 只通过 `GET /api/chunks/{id}` 取 chunk，再走既有 highlight / 文档切换链路；不要另建一套定位。 |
+| 深学状态机 | 阶段固定 `diagnostic → scaffolding → retrieval_check → consolidation`（另有 `complete`）；尝试计数与答案封锁由后端维护；模型首行控制行 `<<TUTOR ...>>` 必须在流中剥离。 |
+| 交互实验沙箱 | 只有 ```artifact 围栏进沙箱；iframe 只开 `allow-scripts`；包装文档带零外联 CSP；父页面只处理来源匹配的 `artifact-resize` 消息，高度限制 120–900px。 |
+| 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。测验卡「加入复习」只创建 `pending` 卡片。 |
+| 复习统计 | `/api/review/stats` 的 `daily` / `ratings` 计入所有已发生复习（含撤销），`retention` 只计有效复习；日期按本地日历日分桶。 |
+| 牌组 | `default` 不可删；删除前必须没有卡片；复习队列按 `deck_id` 过滤；学习统计是全库口径。 |
+| 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；APKG 只导出文本、GUID 固定为 card id、不迁移调度状态；接口只读。 |
+| MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
+| 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。 |
+| 重排 | 只在 `RERANK_BASE_URL` + `RERANK_MODEL` 都配置时启用；先召回 Top-30 再取 Top-6；超时/报错必须回退原顺序。 |
+| 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
+| 双人播客 | 脚本 JSON + OpenAI 兼容 TTS + ffmpeg；每条台词独立合成，轮换间 400ms 静音，时间轴毫秒级；音频是可重建产物，删除播客必须删音频。 |
+| 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
+| 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
-如果章程和代码不一致，以当前代码行为为准，先把章程补正再继续开发，避免契约悄悄漂移。
+如果章程和代码不一致，以当前代码行为为准，先把章程补正再继续开发。
 
 ## 2. Git：小步提交，先开分支，坏改动果断回退
 
-每完成一个能跑通的小状态就提交一次，不要攒一天再提交：
+每完成一个能跑通的小状态就提交一次：
 
 ```bash
 cd ~/projects/justasimple-reader
@@ -32,109 +48,146 @@ git commit -m "fix: 说明改了什么，以及为什么"
 ```bash
 git switch main
 git switch -c feat/<short-name>
-# 开发并验证
 ./check.sh
 git switch main
 git merge --no-ff feat/<short-name>
 ```
 
-同一个问题修了 2–3 轮还不对，停止继续打补丁，回到最后一个已知可用的提交：
+同一个问题修了 2–3 轮还不对，停止打补丁，回到最后一个通过检查的提交：
 
 ```bash
-git log --oneline --decorate -10        # 找最后一个通过检查的提交
-git restore .                           # 丢弃未提交的修改（已跟踪文件）
-git clean -fd                           # 丢弃未跟踪的新文件；执行前先看 git status
-git reset --hard <good-sha>             # 本地回退到好提交，会丢弃之后的提交
-git revert <bad-sha>                    # 已经推送到远端的坏提交，用 revert 保留历史
+git log --oneline --decorate -10
+git restore .
+git clean -fd
+git reset --hard <good-sha>
 ```
 
-本仓库的基线是 initial commit：`95b3d38 chore: import working source-linked reader baseline`，并打了 annotated tag `baseline-2026-12-02`；后续的 `chore/maintenance-guardrails` 从它切出。回退时以基线 tag 或之后任一通过 `./check.sh` 的提交为锚点。
-
-永远不要提交 `backend/data/docs/*`、`backend/.env`、虚拟环境、`node_modules`、`dist`。它们已在 `.gitignore` 中。
+基线 tag 为 `baseline-2026-12-02`。永远不要提交 `backend/data/`、`.env`、虚拟环境、`node_modules/`、`dist/`。
 
 ## 3. 最小回归线
 
-自动检查一条命令：
+自动检查：
 
 ```bash
 ./check.sh
 ```
 
-它依次执行后端 pytest、后端 `pip check`、前端 `typecheck`、前端生产构建，以及 OCR 预处理纯函数测试（不需要 Paddle 模型）。单独执行对应命令：
+它依次执行后端 pytest、`uv pip check`、前端 typecheck、前端生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。测试固定样本是 `backend/tests/fixtures/reader-smoke.pdf`。
 
-```bash
-cd backend && .venv/bin/python -m pytest tests -q
-cd frontend && npm run typecheck
-cd frontend && npm run build
-```
+大改之后，再手工走一遍（约两分钟）：
 
-测试固定样本是 `backend/tests/fixtures/reader-smoke.pdf`。pytest smoke 至少覆盖两件事：bbox 归一化结果，以及 BM25 在合并语料上的稳定召回；API 层的 `c1`–`c6` 编号仍由 `/api/chat` 契约保证。改动 `ingest.py`、`retrieval.py`、`store.py` 或 `schemas.py` 后必须过这条线。
+- [ ] `./start.sh` 启动，页面顶部没有「解析 Worker 未运行」提示。
+- [ ] 上传 `backend/tests/fixtures/reader-smoke.pdf`，等资料变为可用；问「候鸟迁徙」，回答带 `[c1]`。
+- [ ] 放大到约 150%，点击 `[c1]`：左侧滚到正确页，高亮框与原文段落对齐。
+- [ ] 上传一本 EPUB，等可用；问一个只在后一章出现的词，点击引用应换到对应章节。
+- [ ] 切到「深学」，问一个知识点：先出诊断题；回答后出现「引导」与尝试次数；点「查看解析并记入错题」，出现「修复」且卡片进入收件箱。
+- [ ] 打开「复习」：收件箱里保存并启用卡片，显示答案后评分一次，再撤销，确认卡片回到今日队列。
+- [ ] 提一个会输出 ```mermaid / ```markmap 的问题（或让模型画图），图表应渲染；断网时 Mermaid 修复合乎预期地失败并显示源码。
+- [ ] 提一个「可调参交互实验」问题：artifact 应渲染为带「沙箱运行 · 无外联」条的面板，滑块/按钮可用；Network 中没有外部请求，控制台只出现预期的 CSP 拦截记录。
+- [ ] 提一个「统计图 + 对比表 + 测验卡」问题：三个组件都应渲染；测验可以检查答案并再试一次；故意让模型输出坏 JSON 时显示「组件数据未通过校验」而不是白屏或抛错。
+- [ ] 在测验卡点「加入复习」：收件箱应出现对应卡片；启用并评分一次后，「统计」里的复习量与记得率应更新。
+- [ ] 在收件箱点「跳到原文」：左侧应切换到来源页并高亮同一段落，弹窗关闭。
+- [ ] 新建牌组并把卡片移入，设置考期后确认显示「保留率 90%」；删除非空牌组应被拒绝，移走卡片后可删除。
+- [ ] 收件箱搜索能按正反面过滤；今日复习里空格显示答案、1–4 评分、U 撤销。
+- [ ] 在「复习 → 统计」下载卡片 Markdown、完整备份与 Anki `.apkg`；zip 内应有 `app.db`、`docs/`、`manifest.json`；APKG 应能被 Anki 正常导入。
+- [ ] 在 `backend/.env` 打开 `CONTEXTUAL_RETRIEVAL=1` 并配置模型，上传资料后打开「API 设置」：检索增强应显示资料与片段就绪比例；点「生成缺失的上下文」后，资料的 `context_state` 变为 `ready`，回答仍正常。
+- [ ] 配置 `RERANK_BASE_URL` / `RERANK_MODEL` 后提一个中文问题，回答应正常；临时把重排地址改错，回答仍应正常回退。
+- [ ] 在一条带引用的回答下点「加入白板」：应生成概念卡与原文卡；拖动、连线、编辑正文后关闭再打开，内容仍在；原文卡「跳到原文」应定位到对应页并高亮。
+- [ ] 白板「自动布局」应重新排列节点；新增概念卡、切换/新建白板、删除白板都应正常，控制台无 React Flow 报错。
+- [ ] 在 `backend/.env` 配置 `TTS_MODEL`（及 TTS 服务）并确认 `ffmpeg` 可用；点顶部「播客」选资料生成一期：应出现脚本、播放器与逐句字幕；点字幕应跳转到对应秒，音频总时长应约等于各条时长加 400ms 停顿之和。
+- [ ] 删除播客后 `GET /api/podcasts` 不再列出，`backend/data/podcasts/<id>.mp3` 应被删除；脚本与时间轴在 SQLite 备份中保留。
+- [ ] 刷新页面：资料库与 API 设置仍在。
+- [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
-大改之后，再手工走一遍：
-
-- [ ] 用 `./start.sh` 或 `./dev.sh` 启动，上传 `backend/tests/fixtures/reader-smoke.pdf`，提一个能召回引用的问题。
-- [ ] 浏览器缩放到 150%，点击回答里的 `[c1]`：左侧滚到正确页，高亮框与原文段落对齐；跨资料引用会自动切换左侧 PDF。
-- [ ] 刷新页面：已上传的资料库仍在，API 设置仍在。勾选状态不持久化，刷新后默认回到全选，这是设计行为，不是数据丢失。
-- [ ] 若动过 PDF.js 相关代码：开发者工具 Network 里 worker、CMap、字体、WASM 都来自本机 `/pdfjs/`，没有外部 CDN 请求。
-- [ ] 若动过聊天/流式代码：确认 `citations` 先到、`done` 最后到；故意让模型报错时，仍应先收到 `error` 再收到 `done`。
-
-PDF 空白或 worker 404 时，先重建本地资源，不要先怀疑坐标代码：
-
-```bash
-cd frontend
-npm run copy-pdf-assets
-npm run build
-```
+改了坐标、SSE、缩放或引用链路，必须先过这条线。
 
 ## 4. 数据是缓存，依赖锁是真相
 
-`backend/data/docs/` 是可重建缓存：原始 PDF、`meta.json`、`chunks.json` 都是上传时生成的，不是需要备份的数据库。真正的原始 PDF 请自己另存；清空缓存会连同缓存里的 `source.pdf` 一起删掉。
-
-- 不提交：`backend/data/docs/*`、`backend/.env`。保留 `backend/data/.gitkeep` 和 `backend/data/docs/.gitkeep`。
-- 前端依赖以 `frontend/package-lock.json` 为准；重装用 `npm ci`，升级后把 lock 一起提交。
-- 后端运行依赖在 `backend/requirements.txt`；完整锁定用 `backend/requirements.lock`；pytest 等开发/测试依赖在 `backend/requirements-dev.txt`。改依赖时一起更新并提交，不要只改其中一份。
-- `frontend/public/pdfjs/` 和 `frontend/dist/` 是生成物，可随时重建。
-
-数据迁移策略是「清缓存 + 重新上传」，不手写 JSON 转换脚本。先停掉服务，再执行：
+`backend/data/` 是可重建缓存：原始 PDF/EPUB 请自己另存。重建方式：
 
 ```bash
 cd ~/projects/justasimple-reader
+./start.sh   # 先停掉正在跑的服务
+rm -rf backend/data/app.db backend/data/app.db-* backend/data/lancedb
 find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 ```
 
-这条命令只删除文档子目录，保留 `backend/data/docs/.gitkeep`。重启后重新上传原始 PDF 即可。修改 chunk 字段、bbox 约定或数据布局时，都走这条迁移路径，不要原地改旧 `chunks.json`。
+启动后重新上传即可。0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次，旧文件保留不动。
+
+需要换机或留档时，用「复习 → 统计 → 下载完整备份」，或：
+
+```bash
+curl -OJ http://127.0.0.1:8000/api/export/backup.zip
+```
+
+包内 `app.db` + `docs/` 是恢复单元，`lancedb/` 会在下次启动时重建。恢复步骤：停服务，把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再 `./start.sh`。
+
+- 前端依赖以 `frontend/package-lock.json` 为准；重装用 `npm ci`，升级后把 lock 一起提交。
+- 后端依赖以 `backend/pyproject.toml` + `backend/uv.lock` 为准；改依赖用 `uv add` / `uv remove`（Worker 依赖加 `--group worker`），并提交 `uv.lock`。
+- `frontend/public/pdfjs/` 与 `frontend/dist/` 是生成物，可随时重建。
 
 ## 5. 克制迭代：先真用，再加功能
 
 - 先用一个真实章节跑完整闭环：上传、勾选、提问、点角标、复制 Markdown 卡片。记下哪里卡住、多久出现一次。
 - 只有真实痛点反复出现时才升级。一次只改一个点，改完过第 3 节的回归线。
-- 已经有的不要再造：`./start.sh` 和 `./dev.sh` 已经是一键启动；PDF.js 资源本地化、双色资料类型、Snip 框选、Markdown 导出都已可用。
-- 刻意不做：自动 OCR/在线文档解析、MinerU、混合检索（BM25 + 向量）、账号与权限、对话历史上下文、数据库、容器化。扫描件的离线 OCR 预处理是独立的可选工具，不是主流程常驻依赖。
-- 主流程只处理文本层 PDF；扫描版走可选的 `tools/ocr` 离线预处理（不进入 FastAPI 依赖），公式继续走 Snip。
+- 已经有的不要再造：一键启动、PDF.js 资源本地化、双色资料类型、Snip、EPUB、图表、Markdown 导出都已可用。
+- 刻意不做：把重型解析放进 API 进程、同步上传解析、LightRAG 默认底座、桌面打包（Tauri + PyInstaller）、容器化。
 - 想做新功能时先写一句「它解决哪个已观察到的痛点、怎么验证」。写不出来就不做。
+
+## 排障顺序
+
+1. **资料停在排队 / 解析中**：看 `/api/status` 的 `worker_alive` 与 `pending_jobs`；Worker 日志在启动它的终端，或 `WORKER_LOG_LEVEL=DEBUG` 重跑。
+2. **解析失败**：`GET /api/documents/{id}` 的 `error` 有可读原因；PDF 可试着 `PDF_PARSER=pymupdf` 重跑，或用 `reparse` 接口。
+3. **搜不到**：确认资料 `index_state` 不为 `none`；全文检索需要 ICU 分词，中文双字词是回归测试项。索引坏了可调用一次全量重建（把 `lancedb/` 删掉后启动，或删除文档重新上传）。
+4. **EPUB 空白**：先看 CSP 控制台记录与资料状态；foliate 需要显式 `goToTextStart()` 才会渲染第一页。
+5. **图表不渲染**：Mermaid 会先首词校验，再尝试一次轻量模型修复；检查「轻量模型」配置与浏览器控制台。
+6. **交互实验空白**：确认模型用了 ```artifact 围栏且内容是自包含 HTML；检查控制台 CSP 记录；`frontend/public/sandbox.html` 必须被构建到 `dist/sandbox.html`。
+7. **深学状态不前进**：模型是否按首行输出 `<<TUTOR verdict=...>>`；没有控制行时后端按未判定处理，这是安全兜底。可先点「查看解析」继续，不要靠前端猜状态。
+8. **复习面板没有卡片**：只有深学答错或查看解析才会生成待审草稿；草稿要在收件箱保存并启用后才进入今日队列。
+9. **声明式组件显示原始 JSON**：围栏内不是合法 JSON 或字段不满足 schema；看提示里的字段路径（如 `x`、`series.0.data`），并检查模型是否把 `[cN]` 或注释写进了围栏。
+10. **统计页没有图**：没有复习记录时只显示提示，不渲染空图；至少评分一次后再看，或确认 `GET /api/review/stats` 的 `reviews_in_window` 大于 0。
+11. **MCP 客户端连不上 / 工具为空**：确认 `command` 是 `uv`、`--directory` 指向 `backend`、`READER_DATA_DIR` 与实际数据目录一致；服务端不能把日志 print 到 stdout，否则会污染协议。
+12. **APKG 导入后没有复习进度**：APKG 只带卡片文本，FSRS 状态不迁移，Anki 会按新卡安排；重复导入不会重复建卡，因为 GUID 固定为 card id。
+13. **卡片「跳到原文」无效**：确认卡片来源带 `chunk_id`、资料仍在库中；`GET /api/chunks/{id}` 应返回 200。没有来源片段的卡片不会显示这个按钮。
+14. **删除牌组被拒绝**：牌组里还有卡片；先在收件箱把卡片移到别的牌组或删除。默认牌组永远不能删。
+15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 已设置；改完要重启 API 与 Worker。前端「API 设置」里的模型不会用于后台索引。
+16. **上下文生成卡在某份资料**：`GET /api/documents/{id}` 的 `context_state` 会显示 `queued` / `generating`；失败看 `context_error`。重解析会把状态重置为 `none`，未变文本会从 `chunk_context_cache` 复用。单份资料超过 `CONTEXTUAL_MAX_CHUNKS` 会直接失败，调大上限或拆分资料。
+17. **回答里出现了摘要内容 / 检索变慢**：摘要只应该在 `chunks.context` 与索引里，`llm.build_messages` 只用 `text`；若回答出现摘要，先查是否有人把 `context` 拼进了 `text`。检索变慢时检查 `RERANK_BASE_URL` 是否不可达；正常应回退且不报错。
+18. **白板保存失败（422）**：后端会拒绝空文本节点、重复节点 id、指向不存在节点的连线、超过 200/400 上限或非有限坐标。检查浏览器控制台的请求体与 `detail`，不要放宽校验来掩盖前端 bug。
+19. **白板打开空白 / 自动布局没反应**：先确认 `GET /api/boards/{id}` 返回的 `graph.nodes` 非空；自动布局依赖 `elkjs` 懒加载 chunk，构建后应存在 `elk.bundled-*.js`。控制台如出现 CSP 拦截，检查 `worker-src` 是否仍包含 `blob:`。
+20. **播客一直排队 / 生成失败**：`GET /api/podcasts/{id}` 的 `status` / `error` 有原因；确认 `TTS_MODEL` 与 `TTS_BASE_URL` / `TTS_API_KEY`、`ffmpeg` / `ffprobe` 都存在。脚本解析失败时先看模型是否只输出了 JSON；服务会先尝试围栏、JSON 截取与 `A：/B：` 行式降级。
+21. **播客字幕与音频不同步**：时间轴来自每条 WAV 的实际帧数，轮换间固定 400ms；如果改了 `PAUSE_MS`，旧播客的时间轴不会自动迁移，需要重新生成。播放器只按 `audio.currentTime` 高亮，不要用 setTimeout 自己数。
+22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
 
 ## 不要在没有迁移方案时动的东西
 
 | 对象 | 为什么 |
 | --- | --- |
-| Chunk 字段名：`id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes` | store、ingest、retrieval、API、前端引用与导出都按这些名字读取。改名要同步所有层，并清缓存重新上传。 |
-| 引用键 `c1`–`c6` | 它是提示词、Markdown 解析、角标组件和导出之间的协议；改数量或格式会改变模型行为与导出结果。 |
-| SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；失败时也必须以 `error` + `done` 收尾。 |
-| 资料颜色 `#2563EB`（textbook）/ `#D97706`（reference） | 角标、高亮框和资料库共同表达「双色溯源」。改色要同时检查所有使用处，不能只改一个组件。 |
-| 数据 schema：`meta.json` / `chunks.json` 字段、12 位 `doc_id`、`kind` 取值、4 位小数 bbox | 没有数据库迁移机制；改 schema 就要清空 `backend/data/docs` 并重新上传，或接受旧文档不可用。 |
-| Snip 字段名与 localStorage 键 | `image_base64`、`page`、`page_text`、`snip_doc_id` 是前后端契约；`justasimple-reader.api-settings` 和 `justasimple-reader.last-document` 改名会丢用户设置。需要改时先读旧键并迁移。 |
+| 分块字段名与 `id` 格式 | 前端引用、导出、测试都按这些读取。 |
+| 引用键 `c1`–`c6` | 提示词、Markdown 解析、角标组件与导出之间的协议。 |
+| SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；`tutor` 只能出现在 `citations` 之后、第一条 `delta` 之前，且仅限深学模式。 |
+| 导师阶段名与控制行 | 前端阶段标签、提示词拼装与状态迁移都按这些字符串判断；控制行必须在流中剥离。 |
+| artifact 宿主与消息协议 | `sandbox.html`、CSP 指令、`artifact-render` / `artifact-resize` 消息名与 120–900px 上限共同构成隔离边界。 |
+| MCP 工具名与参数 | Claude Desktop / Cursor 的配置与调用都按这些名字；stdout 被协议占用，不能混入日志。 |
+| 声明式围栏名与 JSON schema | `chart` / `compare` / `quiz` 的字段名、长度关系与 0 基 `answer` 是提示词、Zod 校验与渲染组件之间的协议。 |
+| `reviews` 的只追加语义 | 撤销必须是新行；改成 UPDATE/DELETE 会破坏无损重算与未来参数升级。 |
+| 资料颜色 `#2563EB` / `#D97706` | 角标、高亮框和资料库共同表达双色溯源。 |
+| SQLite schema | 走 `app/db.py` 的版本化迁移；不要原地改旧库结构。 |
+| Snip 字段名与 localStorage 键 | `image_base64`、`page`、`page_text`、`snip_doc_id` 是前后端契约；`justasimple-reader.api-settings`、`justasimple-reader.last-document` 改名会丢用户设置。 |
 
 ## 命令速查
 
 | 目的 | 命令 |
 | --- | --- |
 | 全部自动检查 | `./check.sh` |
-| OCR 预处理纯函数测试 | `backend/.venv/bin/python -m pytest tools/ocr/tests -q` |
-| 后端测试 | `cd backend && .venv/bin/python -m pytest tests -q` |
-| 后端依赖一致性 | `cd backend && .venv/bin/python -m pip check` |
+| 后端测试 | `cd backend && uv run pytest tests -q` |
+| 后端依赖一致性 | `cd backend && uv pip check` |
 | 前端类型检查 | `cd frontend && npm run typecheck` |
+| 前端纯函数测试 | `cd frontend && npm run test` |
 | 前端生产构建 | `cd frontend && npm run build` |
 | 重建 PDF.js 本地资源 | `cd frontend && npm run copy-pdf-assets` |
-| 清空文档缓存（保留 `.gitkeep`） | `find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +` |
-| 一键启动生产模式 | `./start.sh` |
+| 只跑 Worker（前台） | `cd backend && uv run python -m app.worker` |
+| 只跑 MCP Server（stdio） | `cd backend && uv run python -m app.mcp_server` |
+| 跑完队列后退出（脚本 / 测试） | `cd backend && uv run python -m app.worker --drain` |
+| 一键启动 | `./start.sh` |
 | 开发模式 | `./dev.sh` |

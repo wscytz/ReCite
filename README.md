@@ -1,181 +1,283 @@
 # Just a Simple Reader
 
-一个本地运行的「分栏溯源阅读器」MVP。左侧读 PDF 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落。
+本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-在基础阅读与引用闭环之上，增加了三项学习者向功能：PDF 区域框选提问、多资料双色溯源、一键复制 Obsidian Markdown 卡片。
+当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度，零外联的交互实验沙箱，以及用 Zod 严格校验的声明式组件（统计图 / 对比表 / 测验卡）。
+
+## 0.3 版做了什么
+
+- **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
+- **上下文检索（Phase 3 起步）**：可选地在索引阶段为每个片段生成一段背景摘要，与正文分开存储；摘要只进入全文索引与向量，不会进入回答提示词。摘要按「文档 + 片段文本哈希」缓存，重解析后文本未变的片段直接复用；前端「API 设置」里能看到就绪比例与提供方回报的缓存命中率。
+- **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
+- **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
+- **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
+- **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
+- **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
+
+- **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
+
+- **深学模式**：问答面板可切换「快查 / 深学」。深学把教学法写进后端状态机，而不是只赌一段提示词；状态固定为 `diagnostic → scaffolding → retrieval_check → consolidation`，另有 `complete` 终态。
+- **硬约束在代码里**：尝试次数由后端计数；未满 2 次且未主动查看解析时，系统提示禁止透露结论。模型用回复首行的控制行报告判定，后端在流式输出中剥掉它，浏览器永远看不到。
+- **误区沉淀**：答错且模型点出误区时，自动生成待审卡片草稿；点「查看解析并记入错题」后，完整解析会升级草稿而不是再建一张。卡片先进入分诊收件箱，人工保存/编辑/启用后才参与调度。
+- **FSRS-6**：`py-fsrs` 6.3 调度，评分 Again/Hard/Good/Easy。复习日志只追加；撤销是追加一条 `undo` 指向被撤销的记录，卡片状态永远由日志重放得出。
+- **考期感知**：给牌组设置考试日期后，距考试 30 天内自动改用 90% 目标保留率，并把最大间隔截断为剩余天数的一半；常规知识仍用 85%。顶部「复习」面板显示准备度、待审与到期数量。
+
+## 0.2 版做了什么
+
+- **后台解析**：上传立即返回，文档进入 SQLite 任务队列；独立 Worker 进程（重型任务再放进一次性子进程）负责解析和建索引。损坏文件或内存问题只会结束这一批任务，API 不受影响。
+- **可恢复**：解析按页提交，任务记录检查点；重试从断点继续，不重复劳动。
+- **中文检索**：LanceDB 原生全文索引使用 ICU 分词器。「梯度」「周末」这类中文双字词能命中——默认分词器会静默返回零结果，这是回归测试项。
+- **混合检索**：配置了向量模型时自动升级为「向量 + 全文 + RRF」；未配置时纯全文照常可用，索引故障时回退内存 BM25。
+- **EPUB**：foliate-js 阅读器，按章节懒加载；引用跳转使用 EPUB CFI，文本引文作为备用锚点。
+- **图表**：回答里的 ```mermaid 与 ```markmap 围栏由本地库渲染。Mermaid 固定 strict 安全级别，失败时把源码交给轻量模型修复一次，仍失败则显示源码并可重试。
+- **W3C 定位**：每个分块与用户标注都按 W3C Web Annotation Data Model 存储定位（PDF：页码 + 归一化 SVG 矩形；EPUB：epubcfi），并冗余保存 TextQuoteSelector。
+- **内容安全**：生产页面由 FastAPI 下发内容安全策略，阻断书本内联脚本与外联请求；已验证含恶意脚本的 EPUB 无法执行脚本或外发数据。
+- **依赖与运行时**：后端改用 uv 管理（`backend/pyproject.toml` + `uv.lock`），API 运行时与 Worker 重型依赖分组；启动脚本同时拉起 API 与 Worker。
 
 ## 功能
 
 ### 阅读与引用
 
-- 上传 PDF 后自动抽取文本、按页切分成长度约 200–450 字的 Chunk，并保存每个原始文本块的归一化坐标。
-- 使用 `jieba` 分词与 BM25 在**所有已勾选资料**组成的合并语料中召回 Top-6 片段，编号为 `c1`–`c6`。
-- 任意兼容 OpenAI Chat Completions 的模型均可接入，回答通过 SSE 流式返回。
+- 支持文本层 PDF 与 EPUB；上传后排队解析，资料状态在资料库中可见（解析中 / 失败 / 可用）。
+- PDF 使用 PyMuPDF 原生文本层（毫秒级）或 Docling 版面模型两条通道；每个文本块保留自己的归一化坐标，双栏页不会合并成一个跨栏大矩形。
+- EPUB 按 spine 顺序抽取章节，标题层级成为分块上下文；表格保留单元格、代码保留换行与缩进、图片与 MathML 保留替代文本。
+- 检索默认取 Top-6 片段，编号 `c1`–`c6`；每段都带页码（EPUB 为章节号）与原文定位。
 - 引用闭环：
-  - 流式 Markdown 中自动把 `[c1]` 解析为可交互药丸角标；
-  - 悬停或聚焦预览文件名、页码与原文；
-  - 点击平滑滚动到对应页和段落，叠加半透明高亮并脉冲闪烁 1.8 秒，随后保留淡色高亮；
-  - 引用属于另一份 PDF 时，左侧自动切换资料并定位。
-- 左侧 PDF 支持缩放、适合宽度、页码跟随、懒渲染页面。
+  - 流式 Markdown 中的 `[c1]` 解析为可悬停预览、可键盘聚焦的角标；
+  - 点击后 PDF 滚动到对应页并按归一化 bbox 高亮 1.8 秒后保留淡色；EPUB 用 CFI 定位并高亮对应文本；
+  - 引用属于另一份资料时，左侧自动切换资料并定位，聊天记录保留。
+- PDF 支持缩放与适合宽度；视口外的页面会卸载画布并主动释放位图。
 - API 配置保存在浏览器 `localStorage`，不重启后端即可切换服务。
-- 零外部数据库；文档、PDF 与 Chunk JSON 都保存在 `backend/data/`。
-- PDF.js worker、CMap、标准字体、WASM 资源全部从本地服务加载，无 CDN。
 
-### 框选提问（Snip-to-Ask）
+### 框选提问（Snip-to-Ask，PDF）
 
-- PDF 工具栏的「框选提问」按钮，或按 `S` 开启/退出框选模式（焦点在输入框、设置弹窗或资料库内时快捷键不触发）。
-- 在 PDF 页面拖拽矩形后：
-  - 从当前页已渲染的 `<canvas>` 按实际像素裁剪 PNG（长边上限 1600 px，保持高清）；
-  - 用 PDF.js 提取整页纯文本；
-  - 在聊天输入框上方显示可移除的缩略图；
-  - 发送时把 `image_base64`、`page`、`page_text`、`snip_doc_id` 和 `question` 一起发给后端。
-- 后端用 OpenAI Vision 的 `image_url` 多模态消息，把截图与当页文字上下文一起交给模型，适合解释公式、图表、电路与架构图。
-- 框选图只在请求中使用，不写入后端磁盘。
+- 工具栏「框选提问」或按 `S` 进入框选模式；拖拽矩形后从当前页 canvas 裁剪 PNG，并提取整页文字。
+- 发送时把 `image_base64`、`page`、`page_text`、`snip_doc_id` 与问题一起交给视觉模型，适合解释公式、图表、电路与架构图。
+- 截图只在请求中使用，不写入后端磁盘。
 
 ### 多资料双色溯源
 
-- 左侧文件栏即「资料库」入口，可同时上传、切换和勾选多份 PDF。
-- 上传时标记资料类型：
-  - `textbook`（课本 / 主教材）：引用角标与高亮框为蓝色 `#2563EB`；
-  - `reference`（现实资料 / 论文）：引用角标与高亮框为琥珀橙 `#D97706`。
-- 提问只检索当前勾选的资料；取消勾选即可收窄检索范围。
-- 点击任意角标时，若引用来自另一份 PDF，左侧会自动切换文档并滚动到对应页与 `bboxes` 高亮。
+- 资料库可同时上传、切换、勾选多份 PDF / EPUB，并显示解析状态。
+- `textbook`（课本）引用角标与高亮为蓝色 `#2563EB`；`reference`（论文 / 现实资料）为琥珀橙 `#D97706`。
+- 提问只检索当前勾选且已解析完成的资料；点击跨资料引用会自动切换左侧资料。
+
+### 图表
+
+- ```mermaid：流程图、时序图、状态图等；首词校验 → 解析 → 一次轻量模型修复 → 源码兜底。
+- ```markmap：用 Markdown 标题层级渲染思维导图。
+- 流式输出时未闭合的图表围栏不会对半截代码调用解析。
+
+### 空间白板
+
+- 任意回答下方点「加入白板」：把回答要点生成为概念卡，把本轮实际引用的片段生成为原文卡，并自动连线。
+- 画布用 React Flow：拖动节点、从节点右侧圆点拖到另一个节点连线、选中后按 Delete / Backspace 删除。
+- 右侧检查器编辑节点标题与正文；原文卡显示资料名与页码，可「跳到原文」复用引用高亮链路。
+- 「自动布局」用 elkjs 分层排列；改动 700ms 后自动保存，也可手动保存。白板与节点存 SQLite，刷新页面后仍在。
+- 顶部「白板」可随时打开最近编辑的白板；支持新建、切换与删除，单板上限 200 节点 / 400 连线。
+
+### 双人播客
+
+- 顶部「播客」选择最多 10 份已解析资料，可填标题与本期重点；生成任务进入 Worker 队列。
+- 脚本由模型写成「核心悬念 → 直觉类比 → 关键论据 → 常见误区 → 收束」的双人对谈 JSON；解析失败会先尝试去围栏 / 截取 JSON / `A：`、`B：` 行式降级，再失败才报错，不会伪造脚本。
+- 逐条调用 OpenAI 兼容的 `/audio/speech` 合成两位主持人的语音；每条解码为 44.1kHz 单声道，说话人之间插入 400ms 停顿，最后做响度归一化并编码 MP3。
+- 每句台词保存毫秒级 `start_ms` / `end_ms`；播放器字幕随 `audio.currentTime` 高亮，点字幕定位但不自动播放。
+- 脚本与时间轴存 SQLite，音频在 `backend/data/podcasts/` 可重新生成；删除播客会同时删除音频。
+
+### 深学与复习
+
+- 问答面板右上角切换「快查 / 深学」。快查保持原行为；深学先诊断，再逐步引导。
+- 四个教学状态由后端维护：
+  - `diagnostic`：针对当前知识点出一道轻量探测题，判断基线。
+  - `scaffolding`：用户作答后给提示或拆小问题；尝试次数未满 2 次且未主动查看解析时，代码强制禁止透露最终答案。
+  - `retrieval_check`：答对后换边界条件或反例再追一次，区分「碰巧猜对」与真正理解。
+  - `consolidation`：用户主动查看解析后给出完整解释，并把误区送进卡片收件箱。
+- 模型的判定写在回复首行（`<<TUTOR verdict=correct|partial|wrong misconception=...>>`），后端在流式输出中剥离；解析不到时按「未判定」处理，状态不前进。
+- 答错且点出误区会自动生成待审卡片；「查看解析并记入错题」会用完整解析升级同一张草稿，不会重复建卡。
+- 顶部「复习」打开复习面板：
+  - 牌组：新建 / 切换 / 删除空牌组；每个牌组独立设置考期与目标保留率；卡片可在收件箱中移组，今日复习只显示所选牌组；
+  - 待审收件箱：按正面/背面搜索，编辑正反面，保存并启用、仅保存或弃用；来源带片段时可「跳到原文」；
+  - 今日复习：显示答案后按 重来 / 困难 / 良好 / 简单 评分，可撤销上一次评分；键盘支持空格显示答案、1–4 评分、U 撤销；
+  - 统计：近 30 天每日复习量（按四档评分堆叠）、记得率、活跃卡片、今日到期与未来 7 天到期预测；
+  - 考期与准备度：设置考试日期后展示距考天数、目标保留率与全牌组平均预测召回率。
+- FSRS 状态由只追加日志重放得到；撤销不会改历史行，而是追加一条 `undo`。误评、未来换参数都可以无损重算。
+
+### 交互实验（沙箱）
+
+- 用户明确要求「交互实验 / 可调参演示 / 动态模拟」时，模型输出 ```artifact 围栏；前端把它渲染进隔离 iframe，而不是主页面 DOM。
+- iframe 固定 `sandbox="allow-scripts"`，不带 `allow-same-origin`，因此没有同源权限、读不到主页面 DOM、`localStorage` 与 API 配置。
+- 包装文档带零外联 CSP：`default-src 'none'`、`connect-src 'none'`、`img-src data: blob:`、`frame-src 'none'`、`object-src 'none'`、`form-action 'none'`。
+- 模型 HTML 里的 `<meta>`（含 refresh）、`<base>`、`<link>` 与 frame/object/embed 标签会被剥掉；链接点击与表单提交在沙箱内被阻止。
+- 内联脚本可用：滑块、按钮、canvas / 内联 SVG 都可以；ResizeObserver 把内容高度回传，父页面只接受 `event.source` 匹配的 `artifact-resize` 消息，并限制在 120–900px。
+- 流式输出时未闭合的围栏只显示「交互实验生成中」，不会对半截 HTML 建 iframe；「重置」会重新载入实验。
+
+### 声明式组件（统计图 / 对比 / 测验）
+
+- 模型在用户明确要求时输出严格 JSON：
+  - ```chart：柱状图 / 折线图 / 饼图，字段为 `type`、`x`、`series`，可选 `title`、`yLabel`；
+  - ```compare：对比矩阵，字段为 `columns` 与 `rows`；
+  - ```quiz：小测验，字段为 `question`、`options`、`answer`（0 基下标），可选 `explanation`。
+- 前端用 Zod `strictObject` 校验字段、长度与下标；不合格时显示「组件数据未通过校验」和原始 JSON，不吞错误、不渲染半成品。
+- 统计图从 `echarts/core` 按需注册 bar/line/pie，独立懒加载 chunk，不进入主包；对比表与测验卡是普通 React 组件。
+- 测验卡支持选择、检查答案、显示解析与再试一次；「加入复习」会创建一张待审卡片（来源取当前回答的第一条引用），审核启用后才进入 FSRS 队列。
+
+### 标注数据
+
+- `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
+- 标注按资料持久化在 SQLite，SVG 选择器只接受规范化的 `<svg>` + `<rect>` 形式。
+
+### MCP Server（给外部 Agent）
+
+- `backend/app/mcp_server.py` 通过 stdio 暴露本地资料库，供 Claude Desktop、Cursor 等 MCP 客户端调用；读取同一份 SQLite，不调用模型、不发网络请求。
+- 工具：
+  - `search_library(query, limit, doc_ids?)`：检索并返回带页码的片段；
+  - `list_documents()` / `get_chunk(chunk_id)` / `get_document_text(doc_id, page_from, page_to)`：资料列表、单块原文（含 W3C selector）、页范围原文；
+  - `list_cards(status?, limit?)` / `create_card(front, back, doc_id?, page?)` / `get_weak_cards(limit?)` / `get_review_summary()`：卡片与复习状态。
+- 除 `create_card` 外全部只读；`create_card` 只创建待审卡片，仍需在应用里审核启用。
+- 配置示例（把 `<仓库绝对路径>` 换成实际路径）：
+
+```json
+{
+  "mcpServers": {
+    "justasimple-reader": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "<仓库绝对路径>/backend",
+        "python",
+        "-m",
+        "app.mcp_server"
+      ]
+    }
+  }
+}
+```
+
+- 默认读取 `backend/data`；换过 `READER_DATA_DIR` 时，在配置的 `env` 里一起设置。
+
+### 备份与导出
+
+- 「复习 → 统计」提供两个只读下载：
+  - 下载卡片 Markdown：按待审 / 已启用 / 已暂停分组，包含正反面、来源与下次到期；
+  - 下载完整备份 `.zip`：用 SQLite 在线备份 API 生成一致性快照，包含 `app.db`、`docs/` 原始文件、`manifest.json` 与恢复说明；`lancedb/` 不进包，启动时会自动重建。
+  - 下载 Anki 卡片 `.apkg`：默认导出已启用卡片的正面、背面与来源；GUID 固定为卡片 id，重复导入不会重复建卡；FSRS 调度状态留在本应用，Anki 会按新卡处理。
+- 备份接口只读，不触发解析、索引或模型调用。恢复时停服务、把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再运行 `./start.sh`。
+- 备份包含个人资料与学习数据，请妥善保管，不要上传到公开位置。
 
 ### Obsidian Markdown 卡片
 
-- 每条完成的 AI 回答底部有「复制 Markdown 卡片」按钮。
-- 导出结构：问题、回答、本次回答实际引用到的来源清单（文件名、页码、`[cN]`、`> [!quote]` 原文摘录）。
-- 写入系统剪贴板后显示轻量 Toast；不引入笔记编辑器。
+- 每条完成的回答底部可复制 Markdown 卡片：问题、回答、实际引用到的来源清单（文件名、页码、`[cN]`、`> [!quote]` 原文摘录）。
 
 ## 技术栈
 
 | 层 | 技术 |
 | --- | --- |
-| 后端 | Python 3.11+、FastAPI、Uvicorn、PyMuPDF (`fitz`)、rank-bm25、jieba、openai SDK |
-| 前端 | Vite 7、React 19、TypeScript、Tailwind CSS 3、pdfjs-dist 6、react-markdown、lucide-react |
-| 存储 | 本地 JSON + 原始 PDF，无 SQLite / 向量数据库 |
-| 传输 | REST + SSE；截图通过 Base64 JSON 传输 |
+| 后端控制面 | Python 3.14、FastAPI 0.165、Uvicorn、SQLite（WAL）、PyMuPDF |
+| 后台 Worker | 独立进程 + 每批次一次性子进程；Docling 2.155（版面模型）、LanceDB 0.42 |
+| 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25；可选上下文索引前缀与外部 rerank |
+| 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
+| 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
+| 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
+| 空间白板 | React Flow（@xyflow/react）+ elkjs 自动布局；图 JSON 存 SQLite，按需懒加载 |
+| 双人播客 | 脚本 JSON + OpenAI 兼容 TTS（`/audio/speech`）+ ffmpeg 拼接 / 响度归一化；逐句毫秒时间轴 |
+| 外部集成 | MCP 2.3（stdio）：检索、原文、卡片与薄弱点工具 |
+| 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
+| 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
+| 存储 | SQLite `app.db`（元数据 / 分块 / 标注 / 任务）+ LanceDB 目录 + 原始文件 |
 
 ## 目录结构
 
 ```text
 justasimple-reader/
-├── start.sh                    # 构建前端并启动单端口生产服务
-├── dev.sh                      # 同时启动 FastAPI 与 Vite 开发服务器
-├── check.sh                    # 最小回归门禁：测试 + 类型 + 构建
-├── CLAUDE.md                   # 底层契约与迭代纪律
-├── docs/
-│   └── MAINTENANCE.md          # 维护、回滚与手动回归手册
+├── start.sh                    # 构建前端，启动 API + 解析 Worker
+├── dev.sh                      # 开发模式：Vite + FastAPI + Worker
+├── check.sh                    # 回归门禁：后端测试 + 依赖一致性 + 前端类型/构建
+├── CLAUDE.md                   # 不可破坏的契约与迭代纪律
+├── docs/MAINTENANCE.md         # 维护、回滚与手动回归手册
 ├── backend/
-│   ├── requirements.txt
-│   ├── requirements-dev.txt    # pytest 等开发依赖
-│   ├── requirements.lock       # pip freeze 的完整环境锁
-│   ├── pytest.ini              # pytest 根配置
+│   ├── pyproject.toml          # 依赖真相源（API 依赖 / dev 组 / worker 组）
+│   ├── uv.lock
 │   ├── .env.example
-│   ├── app/
-│   │   ├── main.py             # API、多资料聊天、SSE、静态文件服务
-│   │   ├── ingest.py           # PDF 文本块提取、合并、坐标归一化
-│   │   ├── retrieval.py        # 跨勾选资料的 jieba + BM25 索引
-│   │   ├── llm.py              # 文本/视觉提示词与 OpenAI 兼容流式调用
-│   │   ├── schemas.py          # 请求模型（含 Snip 字段）
-│   │   └── store.py            # JSON / PDF 本地持久化与资料类型
-│   ├── tests/
-│   │   ├── fixtures/reader-smoke.pdf
-│   │   └── test_smoke.py       # bbox/BM25 冒烟回归
-│   └── data/
-│       ├── README.md           # 可重建缓存说明
-│       └── docs/               # 上传后生成，git 忽略
-│           └── <doc_id>/
-│               ├── source.pdf
-│               ├── meta.json
-│               └── chunks.json
-├── tools/
-│   └── ocr/                    # 可选：扫描版 PDF → 不可见 OCR 文字层
-│       ├── ocr_scan.py
-│       ├── pdf_layer.py
-│       └── requirements.lock
-└── frontend/
-    ├── package.json
-    ├── vite.config.ts
-    ├── tailwind.config.js
-    ├── scripts/
-    │   └── copy-pdf-assets.mjs # 复制 CMap/字体/WASM 到 public
-    └── src/
-        ├── App.tsx             # 资料库、勾选范围、跨资料跳转、Snip 状态
-        ├── components/
-        │   ├── PdfViewer.tsx
-        │   ├── DocumentLibrary.tsx
-        │   ├── ChatPanel.tsx
-        │   ├── ChatMessage.tsx
-        │   ├── CitationBadge.tsx
-        │   ├── MarkdownAnswer.tsx
-        │   ├── SettingsDialog.tsx
-        │   ├── TopBar.tsx
-        │   └── UploadScreen.tsx
-        ├── lib/
-        │   ├── api.ts
-        │   ├── clipboard.ts
-        │   ├── export.ts
-        │   ├── markdown.ts
-        │   ├── material.ts
-        │   ├── settings.ts
-        │   └── snip.ts
-        ├── index.css
-        ├── types.ts
-        └── main.tsx
+│   └── app/
+│       ├── main.py             # API、SSE 问答、标注、静态资源与 CSP
+│       ├── worker.py           # 监督进程 + 一次性批次子进程
+│       ├── handlers.py         # parse / index / reindex / unindex / contextualize
+│       ├── jobs.py             # 持久化任务队列（租约、检查点、重试）
+│       ├── db.py               # SQLite（WAL）与版本化迁移
+│       ├── store.py            # 文档、分块、标注、旧版 JSON 导入
+│       ├── index.py            # LanceDB 全文 / 混合检索
+│       ├── retrieval.py        # 索引优先、BM25 兜底、可选重排
+│       ├── contextual.py       # 上下文检索摘要生成与文本哈希缓存
+│       ├── rerank.py           # 可选 Jina / Cohere 兼容重排
+│       ├── embeddings.py       # 可选的向量化
+│       ├── tutor.py            # 苏格拉底状态机与控制行剥离
+│       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
+│       ├── boards.py           # 空间白板图校验与存取
+│       ├── podcast.py          # 播客脚本解析、TTS 与 ffmpeg 音频流水线
+│       ├── podcasts.py         # 播客持久化与 Worker 生成编排
+│       ├── export.py           # 备份 zip 与卡片 Markdown 导出
+│       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片）
+│       ├── llm.py              # LiteLLM 接入、提示词、错误信息
+│       ├── annotations.py      # W3C 选择器与校验
+│       ├── ingest.py           # PDF 原生文本层抽取与分块
+│       └── parsers/            # adapter 路由：pymupdf / docling / epub
+├── frontend/
+│   ├── public/sandbox.html     # 交互实验宿主（零外联 CSP，只接受一次渲染命令）
+│   ├── src/
+│   │   ├── App.tsx             # 资料状态轮询、阅读器切换、删除/重解析
+│   │   ├── components/
+│   │   │   ├── PdfViewer.tsx
+│   │   │   ├── EpubViewer.tsx  # foliate-js，CFI 跳转与高亮
+│   │   │   ├── DiagramBlock.tsx
+│   │   │   ├── ChartBlock.tsx  # ECharts 统计图（按需懒加载）
+│   │   │   ├── CompareTable.tsx
+│   │   │   ├── QuizCard.tsx
+│   │   │   ├── ReviewDialog.tsx # 待审收件箱、今日复习、考期与准备度
+│   │   │   ├── BoardDialog.tsx  # React Flow + ELK 空间白板（按需懒加载）
+│   │   │   ├── PodcastDialog.tsx # 双人播客生成、播放与字幕同步（按需懒加载）
+│   │   │   ├── DocumentLibrary.tsx
+│   │   │   └── ...
+│   │   └── foliate-js.d.ts
+│   └── ...
+└── tools/ocr/                  # 可选：扫描版 PDF → 不可见文字层
 ```
 
 ## 环境要求
 
-- Node.js 24（或满足 pdfjs-dist 要求的 22.13+）
-- Python 3.11+（实测 Python 3.14）
-- macOS / Linux；Windows 建议在 WSL 中运行
+- macOS / Linux（Windows 建议 WSL）；Node.js 24。
+- uv（`brew install uv`）。后端 Python 由 uv 管理，首次 `uv sync` 会准备 3.14 解释器。
+- 首次解析 PDF 时 Docling 会下载版面模型（约 0.6 GB）到 `~/.cache/huggingface`，随后离线可用。
 
 ## 安装
 
-在项目根目录执行：
+```bash
+cd backend && uv sync          # API + 开发依赖 + Worker（Docling）
+cd ../frontend && npm install
+cp backend/.env.example backend/.env   # 可选
+```
+
+只想要快速文本层解析、不装 Docling 时：
 
 ```bash
-python3 -m venv backend/.venv
-backend/.venv/bin/pip install -r backend/requirements.txt
-backend/.venv/bin/pip install -r backend/requirements-dev.txt  # 跑 pytest / check.sh 时需要
-
-cd frontend
-npm install                 # 需要严格复现时用 npm ci
-cd ..
-
-cp backend/.env.example backend/.env   # 可选：不配置也可以在前端里填写
+cd backend && uv sync --no-group worker
+echo "PDF_PARSER=pymupdf" >> .env
 ```
 
 ## 启动
 
-### 一键启动（推荐）
-
 ```bash
-./start.sh
+./start.sh                # 构建前端，API 与 Worker 一起启动
+PORT=8001 ./start.sh      # 自定义端口
+./dev.sh                  # Vite 5173 + FastAPI 8000 + Worker
 ```
 
-脚本会先构建前端，再在 `http://127.0.0.1:8000` 启动 FastAPI，同时提供前端页面与 API。自定义端口：
-
-```bash
-PORT=8001 ./start.sh
-```
-
-### 开发模式
-
-```bash
-./dev.sh
-```
-
-- 前端：<http://127.0.0.1:5173>
-- 后端：<http://127.0.0.1:8000>
-- Vite 将 `/api` 代理到后端。关闭脚本会同时停止两个进程。
+`./start.sh` 是最终入口：只开 API 而不开 Worker 时，上传的资料会一直停在「排队中」，页面顶部会给出提示。
 
 ## 配置模型
 
-点击右上角「API 设置」，填写 Base URL、API Key、Model 后保存。配置只写入浏览器 `localStorage`，后续请求通过 `X-Base-URL`、`X-API-Key`、`X-Model` 请求头发给后端。
+右上角「API 设置」填写 Base URL、API Key、Model（可选「轻量模型」，用于图表修复等后台小任务）。配置只写入浏览器 `localStorage`，请求时通过请求头发给本机后端。
 
-任意兼容 OpenAI Chat Completions 且支持流式响应的服务都可以使用，例如：
+任意兼容 OpenAI Chat Completions 且支持流式响应的服务都可以使用：
 
 | 服务 | Base URL 示例 | Model 示例 |
 | --- | --- | --- |
@@ -184,114 +286,150 @@ PORT=8001 ./start.sh
 | 通义千问兼容模式 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
 | Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` |
 
-> 框选提问会发送 `image_url` 多模态内容，需选择支持视觉输入的模型；普通文本问答无此限制。
+> 框选提问需要模型支持 `image_url` 视觉输入；普通文本问答无此限制。
 
-需要完全复现当前验证环境时，后端也可以直接从完整锁文件安装：
-
-```bash
-backend/.venv/bin/pip install -r backend/requirements.lock
-```
-
-留空的字段会回退到后端 `.env`：
+后端 `.env` 可提供的默认值（前端填写优先）：
 
 ```dotenv
-OPENAI_API_KEY=...
+OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
+OPENAI_LIGHT_MODEL=
+
+# 可选：向量化。不配置就是纯全文检索，不会产生任何向量调用。
+EMBEDDING_MODEL=
+EMBEDDING_BASE_URL=          # 默认沿用 OPENAI_BASE_URL
+EMBEDDING_API_KEY=           # 默认沿用 OPENAI_API_KEY
+
+# 上下文检索（Phase 3）：索引阶段为每个片段生成背景摘要。
+# 关闭时完全不产生模型调用；开启后由 Worker 使用上面的 OPENAI_*，
+# 并优先使用 OPENAI_LIGHT_MODEL。大文档按 4.8 万字符窗口截取。
+CONTEXTUAL_RETRIEVAL=0
+CONTEXTUAL_MAX_CHUNKS=2000
+
+# 可选重排：Jina / Cohere 兼容的 /rerank 接口。两项都填才启用。
+RERANK_BASE_URL=             # 例：https://api.jina.ai/v1
+RERANK_API_KEY=
+RERANK_MODEL=                # 例：jina-reranker-v3
+
+# 双人播客：TTS_MODEL 是开关；缺省沿用 OPENAI_BASE_URL / OPENAI_API_KEY。
+# 需要本机安装 ffmpeg 与 ffprobe。
+TTS_MODEL=                   # 例：qwen3-tts-flash / tts-1 / kokoro
+TTS_BASE_URL=                # 留空沿用 OPENAI_BASE_URL
+TTS_API_KEY=                 # 留空沿用 OPENAI_API_KEY
+TTS_VOICE_A=alloy
+TTS_VOICE_B=verse
+TTS_FORMAT=mp3
+
+# PDF 解析通道：auto（装了 Docling 就用）/ docling / pymupdf
+PDF_PARSER=auto
+# 公式转 LaTeX：默认关闭（额外 ~600MB 模型，实测慢约 12 倍）
+DOCLING_FORMULA=false
+DOCLING_THREADS=8
+DOCLING_TIMEOUT_SECONDS=1800
+
+# Worker 行为
+WORKER_POLL_SECONDS=0.5
+WORKER_JOBS_PER_CHILD=10
+JOB_TIMEOUT_SECONDS=1800
+
+# 可选：数据目录（默认 backend/data）
+READER_DATA_DIR=
 ```
 
-Ollama 不需要真实 Key，前端留空即可；后端会用占位 Key 发起请求。
-
-## 数据与坐标
-
-上传后的文档目录：
+## 数据与存储
 
 ```text
-backend/data/docs/<doc_id>/
-├── source.pdf
-├── meta.json
-└── chunks.json
+backend/data/                    # 可整体删除重建（会连原始文件一起删除）
+├── app.db                       # SQLite：文档、分块、标注、任务、导师会话、卡片、复习日志
+├── docs/<doc_id>/source.pdf|source.epub
+└── lancedb/                     # 检索索引，可由 app.db 重建
 ```
 
-`meta.json` 中的资料类型：
-
-```json
-{
-  "id": "doc1",
-  "name": "textbook.pdf",
-  "kind": "textbook",
-  "pages": 3,
-  "chunk_count": 6
-}
-```
-
-`kind` 取值 `textbook` 或 `reference`；缺失时按 `textbook` 兼容读取。
-
-Chunk 结构：
-
-```json
-{
-  "id": "doc1_p3_0",
-  "doc_id": "doc1",
-  "doc_name": "textbook.pdf",
-  "page": 3,
-  "text": "...",
-  "bboxes": [[0.1, 0.2, 0.8, 0.25], [0.1, 0.28, 0.48, 0.33]]
-}
-```
-
-- 坐标以页面左上角为原点，按页宽/页高归一化到 `0.0–1.0`，保留 4 位小数。
-- 一个 Chunk 会保留其包含的每个原始文本块矩形，而不是合并成一个覆盖双栏的大矩形。
-- 合并只在页内进行，不会跨页。
+- 分块字段保持 `id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；EPUB 分块额外带 `cfi` 与 `heading`。
+- 0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次；旧文件原样保留，不原地改写。
+- 0.3 的导师会话、卡片、牌组与复习日志通过 SQLite 版本迁移自动建表，已有资料与标注不受影响。
+- 从 0.1 升级：直接启动即可自动导入。想彻底重来时，停服务后删除 `backend/data/app.db*`、`backend/data/lancedb/` 与 `backend/data/docs/*`，重新上传。
 
 ## API
 
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/health` | 健康检查 |
-| `GET /api/documents` | 已保存资料列表（含 `kind`） |
-| `POST /api/documents` | 上传 PDF（`multipart/form-data`：`file`、`kind=textbook\|reference`，≤ 60 MB） |
-| `GET /api/documents/{doc_id}` | 资料元数据 |
-| `GET /api/documents/{doc_id}/file` | 原始 PDF |
-| `POST /api/chat` | 跨勾选资料检索 + 可选视觉输入 + 流式回答 |
+| `GET /api/status` | Worker 心跳、排队任务数、嵌入、解析器、上下文检索与重排状态 |
+| `GET /api/documents` | 资料列表（含 `format`、`status`、`error`、`index_state`） |
+| `POST /api/documents` | 上传 PDF / EPUB（multipart：`file`、`kind`），立即返回 `queued` 元数据 |
+| `GET /api/documents/{doc_id}` | 元数据 + EPUB 目录（`toc`） |
+| `GET /api/documents/{doc_id}/file` | 原始文件 |
+| `GET /api/chunks/{chunk_id}` | 单个文本片段（含 bboxes 与 W3C selectors） |
+| `POST /api/documents/{doc_id}/reparse` | 重新排队解析（202） |
+| `POST /api/documents/{doc_id}/contextualize` | 为单份资料排队生成检索上下文（202；未配置时 409） |
+| `POST /api/contextual/run` | 为所有缺少上下文的资料排队（202；未配置时 409） |
+| `GET /api/contextual/stats` | 上下文就绪比例、片段覆盖、token 用量与缓存命中率 |
+| `GET /api/boards` | 白板列表（标题、节点/连线数与更新时间） |
+| `POST /api/boards` | 新建白板 |
+| `GET /api/boards/{id}` | 读取白板图 JSON |
+| `PUT /api/boards/{id}` | 校验并保存白板标题与图 JSON |
+| `DELETE /api/boards/{id}` | 删除白板 |
+| `GET /api/podcasts` | 播客列表（状态、时长、可用音频） |
+| `POST /api/podcasts` | 为所选资料排队生成双人播客（202） |
+| `GET /api/podcasts/{id}` | 播客脚本、逐句时间轴与状态 |
+| `POST /api/podcasts/{id}/retry` | 重新生成失败的播客（202） |
+| `GET /api/podcasts/{id}/audio` | 播放 / 下载 MP3 |
+| `DELETE /api/podcasts/{id}` | 删除播客与音频文件 |
+| `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
+| `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
+| `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
+| `POST /api/chat` | 跨勾选资料检索 + 可选视觉输入 + 流式回答；`mode=quick|socratic` |
+| `POST /api/diagrams/repair` | 图表语法的一次修复尝试（轻量模型） |
+| `POST /api/tutor/sessions` | 显式创建导师会话（聊天中也可隐式创建） |
+| `GET /api/cards?status=` | 卡片列表（`pending` / `active` / `suspended`） |
+| `POST /api/cards` | 新建卡片（默认进入待审收件箱） |
+| `PATCH /api/cards/{id}` | 编辑正反面或切换状态（启用 / 暂停） |
+| `DELETE /api/cards/{id}` | 删除待审卡片 |
+| `POST /api/cards/{id}/review` | 提交评分 1–4（Again/Hard/Good/Easy） |
+| `POST /api/cards/{id}/undo` | 追加撤销记录并重放卡片状态 |
+| `GET /api/review/queue` | 当前到期卡片 |
+| `GET /api/review/summary` | 待审、到期、活跃卡片、准备度与牌组信息 |
+| `GET /api/review/stats?days=30` | 每日复习量、四档评分分布、记得率、到期预测 |
+| `GET /api/export/cards.md` | 下载卡片 Markdown（只读） |
+| `GET /api/export/cards.apkg?status=active` | 下载 Anki 卡片包（只读） |
+| `GET /api/export/backup.zip` | 下载含 `app.db` 与原始资料的备份 zip（只读） |
+| `GET /api/decks` | 牌组列表 |
+| `POST /api/decks` | 新建牌组 |
+| `PATCH /api/decks/{id}` | 设置名称、考期与目标保留率 |
+| `DELETE /api/decks/{id}` | 删除空牌组（默认牌组不可删） |
 
-普通文本提问：
+`/api/chat` 的 SSE 事件顺序：
 
-```json
-{
-  "doc_ids": ["doc1", "doc2"],
-  "question": "两份资料对注意力部署的判断有什么差异？"
-}
+```text
+citations → tutor? → delta* → (error?) → done
 ```
-
-带框选图的提问：
-
-```json
-{
-  "doc_ids": ["doc1", "doc2"],
-  "question": "解释这张图里的数据流。",
-  "image_base64": "<raw PNG base64>",
-  "page": 1,
-  "page_text": "该页 PDF.js 提取出的整页文字……",
-  "snip_doc_id": "doc1"
-}
-```
-
-`doc_id` 仍可作为单资料 / Snip 来源的兼容字段。模型配置支持请求体字段与 `X-Base-URL`、`X-API-Key`、`X-Model` 请求头，优先级为：请求体 → 请求头 → `.env`。
-
-SSE 事件顺序：
 
 ```text
 data: {"type":"citations","data":{"c1":{...chunk...},"c2":{...chunk...}}}
-
+data: {"type":"tutor","data":{"session_id":"tut_...","state":"scaffolding","attempt_count":1,...}}
 data: {"type":"delta","content":"根据资料，……"}
-
 data: {"type":"error","message":"模型调用失败：……"}
-
 data: {"type":"done"}
 ```
 
-`citations` 永远是第一条事件；模型调用失败时，会在保留已输出内容的同时发送 `error`，最后仍发送 `done`。后端会校验 Base64 PNG、页码范围与至少一份检索资料。
+`citations` 永远是第一条事件。`tutor` 只在 `mode=socratic` 时出现，且一定在第一条 `delta` 之前；快查模式仍是原来的 `citations → delta* → (error?) → done`。失败时保留已输出内容并发送 `error`，最后仍发送 `done`。所选资料全部未就绪时返回 409。
+
+## 检索说明
+
+- 全文索引使用 LanceDB 原生索引与 ICU 分词；查询里的引号、括号、`+`、反斜杠等符号会先被清洗为普通文本。
+- 配置 `EMBEDDING_MODEL` 后，解析完成会顺带写入向量，检索升级为混合 + RRF；更换模型（名称或维度变化）会使旧向量作废并自动重建。
+- 开启 `CONTEXTUAL_RETRIEVAL=1` 后，每个片段会多一段 60–120 字的背景摘要。摘要进入全文索引与向量，但回答提示词只使用原始片段文字；摘要生成失败时退回「第 N 页 · 章节」式元数据。
+- 配置 `RERANK_BASE_URL` 与 `RERANK_MODEL` 后，先取 Top-30 候选交给重排器，再取 Top-6；重排调用失败、超时或返回空结果时保持原召回顺序，不影响回答。
+- LanceDB 不可用、索引未就绪或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种分块结构，并且都会使用上下文摘要与章节标题。
+
+## 安全说明
+
+- 生产页面由 FastAPI 下发内容安全策略：`script-src 'self'`，`connect-src 'self'`，`frame-src 'self' blob:`，`object-src 'none'`。
+- EPUB 内容在 foliate-js 的同源沙箱 iframe 中渲染。该库明确要求配合 CSP 使用；浏览器测试已验证含恶意脚本的 EPUB 无法执行脚本、无法访问父页面、无法外发 `localStorage`。
+- 服务只监听 `127.0.0.1`，单用户本地使用，没有登录与传输加密；请勿直接暴露到公网。
+- API Key 保存在浏览器 `localStorage`，不写入后端。
 
 ## 自检
 
@@ -299,91 +437,58 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它会运行后端 pytest 冒烟、`pip check`、前端 typecheck/生产构建，以及 OCR 预处理纯函数测试。也可以分开执行：
-
-```bash
-cd backend && .venv/bin/python -m pytest tests -q
-cd ../frontend && npm run typecheck && npm run build
-```
-
-当前实现已实际验证：
-
-- 中文多页 PDF 上传、按 `textbook` / `reference` 标记、分页与 Chunk 生成，坐标均为 4 位小数归一值；
-- 多资料合并 BM25 检索与 Top-6 引用映射；
-- 浏览器中多份 PDF 上传、资料库切换、勾选检索范围、跨资料切换；
-- `S` 快捷键、PDF 区域拖拽裁剪、Base64 PNG、整页文字提取、可移除的输入附件；
-- 模拟 OpenAI 兼容视觉服务的多模态请求：文本块 + `image_url` + `<snip_page>` 均为预期结构；
-- 引用角标与高亮的蓝色 / 琥珀橙双色渲染，跨资料点击定位；
-- 复制 Markdown 卡片（问题、回答、引用文件名、页码、`> [!quote]` 原文摘录）与 Toast；
-- 流式 Markdown、跨 delta 拆分的 `[c` 片段不会闪现；
-- 后端 pytest 冒烟测试覆盖坐标归一化和固定关键词 BM25 召回；
-- TypeScript 无类型错误，生产构建通过。
-
-## 维护与回归
-
-- 底层不可破坏的约定写在 [`CLAUDE.md`](CLAUDE.md)：坐标、Chunk 结构、SSE 顺序、PDF worker、Snip 协议、资料类型配色等；后续迭代先读它。
-- 维护、Git 回滚、依赖升级和手动回归流程见 [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md)。
-- 最小回归命令为 `./check.sh`；标准测试书是 `backend/tests/fixtures/reader-smoke.pdf`。
-- `backend/data/docs/` 是可重建缓存：升级解析器后允许清空并重新导入，不要把用户 PDF 或 `source.pdf` 提交进 Git。
-- 前端由 `package-lock.json` 锁版本；后端由 `requirements.lock` 锁完整依赖。改依赖时同步更新锁文件。
-- 每次完成可用状态都提交 Git；较大功能先开分支；连续多次修不好时回到干净提交重来，不在烂补丁上叠。
-
-## 扫描版 PDF OCR（可选）
-
-如果扫描版 PDF 的文字字符数为 0，需要先 OCR 才能进入当前检索链路。仓库提供独立的离线预处理工具：
-
-```bash
-# 仅首次；需要 Python 3.11，约 1 GB 环境，不进入主后端
-python3.11 -m venv .venv-ocr
-.venv-ocr/bin/pip install -r tools/ocr/requirements.lock
-
-.venv-ocr/bin/python -m tools.ocr.ocr_scan \
-  "/path/to/scanned.pdf" -o /tmp/chapter.ocr.pdf \
-  --start 19 --end 30 --ocr-json /tmp/chapter.ocr.json
-```
-
-输出是保留原页图像的普通 PDF，带不可见文字层；直接上传到阅读器即可。公式/数学排版 OCR 不可靠，继续用 Snip 视觉提问。完整说明见 [`tools/ocr/README.md`](tools/ocr/README.md)。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、白板图校验与 CRUD、播客脚本降级解析与时间轴、音频拼接与 API、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签、回答到白板的节点生成、播客字幕时间轴。
 
 ## 已知边界
 
-- 主应用只直接处理文本型 PDF；扫描版可用可选的 `tools/ocr` 预处理，公式仍建议走 Snip。OCR 工具未完成的产品化项：整书分章、公式结构化。
-- 检索是 BM25 词法匹配，不是语义向量检索；高度改写的问法可能召回不足。
-- 每轮问题独立检索，不把历史回答作为对话上下文；右侧历史和 Snip 附件仅用于当前会话查看与发送。
-- 框选提问必须使用支持视觉输入的模型；框选区域本身没有独立的 `[cN]`，回答中的 `[cN]` 来自检索文字资料，截图与当页文字作为附加上下文。
-- 引用编号依赖模型遵守提示词；`c1`–`c6` 中未映射到来源的角标会显示为不可点击的灰色角标，协议外编号保持原文。
-- 单用户本地工具，没有登录、权限与传输加密。`start.sh`/`dev.sh` 均只监听本机回环地址，请勿直接暴露到公网。
-- API Key 保存在浏览器 `localStorage`，会随后续请求发送到本机后端；请勿在公共电脑上保存。
+- 公式默认不转 LaTeX：Docling 的公式模型额外约 600 MB，实测从 0.48 秒/页降到 5.8 秒/页。公式区域仍有坐标；用框选提问阅读公式。需要 LaTeX 时设 `DOCLING_FORMULA=true`。
+- EPUB 的 CFI 由独立校验器与浏览器实测覆盖，但极端排版（固定版式、脚注弹层）尚未逐本验证；引文选择器用于兜底重定位。
+- 标注目前是数据与 API 层，界面只展示由引用触发的临时高亮；标注的创建/管理界面在后续版本。
+- 深学的判定依赖模型遵守首行控制行协议；模型不输出时后端按「未判定」处理，状态不会前进，用户仍可手动查看解析。
+- 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
+- 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。
+- 交互实验与图表一样依赖模型遵循围栏协议；模型未按要求输出时，内容退回普通代码块显示。
+- 声明式组件只接受约定的三种 JSON schema；模型输出不合法时回退到原始 JSON 与错误信息。统计图是静态数据快照，不提供缩放、联动或导出。
+- 上下文摘要由 Worker 使用后端 `.env` 的模型配置生成，不会读取浏览器里的 API 设置，也不把 Key 写入任务载荷或数据库。摘要属于生成内容，可能出错；它只影响召回，不会作为回答依据展示给模型。
+- 上下文检索默认关闭；大文档按 4.8 万字符窗口生成，单份资料默认最多 2000 个片段。开启前请估算模型费用，`GET /api/contextual/stats` 只统计提供方回报的 token 与缓存 token，不做估算。
+- 重排器是可选外部服务；未配置时不产生任何重排请求，配置后只发送问题与候选片段文本，不发送本地路径或 API Key（Key 只放在请求头）。
+- 白板图由浏览器生成与编辑，后端只做形状校验（节点/边上限、坐标有限、边端点存在）后存 SQLite；白板不会触发模型调用或索引写入。单板默认上限 200 个节点、400 条连线、节点文本 2000 字。
+- 播客的脚本与 TTS 都由后端 `.env` 配置生成，不读取浏览器 API 设置，也不把 Key 写入任务载荷或数据库。音频写入 `backend/data/podcasts/`，属于可重建产物；脚本、时间轴与元数据随 SQLite 备份，音频不强制进备份。
+- 播客脚本可能包含模型错误；它只用于生成音频与字幕，不会写回资料或卡片。TTS 与 ffmpeg 未配置时接口直接返回原因，不产生半成品。
+- 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
+- 学习统计是全库口径；复习队列与准备度跟随所选牌组。删除牌组前必须先移走或删除其中的卡片。
+- MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
+- APKG 只含卡片文本：换行转成 `<br>`、HTML 已转义；不含图片、LaTeX 与 FSRS 调度状态，Anki 侧会按新卡和自己的调度器处理。
+- 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
+- 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
+- 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
 
 ## 常见问题
 
+**资料一直显示「解析中 / 排队中」**
+
+确认 Worker 在跑：`./start.sh` 会同时启动；`/api/status` 的 `worker_alive` 为 `false` 时页面顶部会提示。
+
+**中文双字词搜不到**
+
+检查 LanceDB 索引是否就绪（`/api/status`、资料 `index_state`）。索引缺失时会回退 BM25；如果两条通道都为空，说明资料没有解析出文字。
+
+**EPUB 打开是空白**
+
+0.2 已修复 foliate 打开后需要显式渲染第一页的问题。若仍空白，先看 `/api/documents/{id}` 的 `status` 与 `error`，再在浏览器控制台查看 CSP 拦截记录。
+
+**图表显示源码与错误**
+
+说明自动修复没有成功。检查「轻量模型」配置；也可以直接复制源码修改后重问。
+
 **PDF 空白或 worker 报 404**
 
-PDF.js 派生资源需要先生成：
+PDF.js 派生资源需要生成：
 
 ```bash
-cd frontend
-npm run copy-pdf-assets
-npm run build
+cd frontend && npm run copy-pdf-assets && npm run build
 ```
 
-`frontend/public/pdfjs/` 与 `frontend/dist/` 是生成目录，已被 `.gitignore` 忽略。
+## 下一步（与产品路线图对齐）
 
-**框选提问没有出现缩略图**
-
-确认 PDF 页面已完成渲染（页面中央没有加载图标），拖拽距离不要过短；`S` 在输入框、设置弹窗和资料库打开时不会触发。若页面仍在渲染，会提示稍后再试。
-
-**框选提问报模型调用失败**
-
-当前模型可能不支持 `image_url` 多模态输入。请在「API 设置」中换用支持视觉的模型；普通文本问答不受影响。
-
-**提问报模型调用失败**
-
-依次检查 Base URL、API Key、Model 是否匹配；服务必须兼容 OpenAI Chat Completions 并支持 `stream: true`。如果使用 Ollama，确认服务监听在配置的地址。
-
-**页面高亮位置不对**
-
-确认上传的是带文本层的 PDF，而不是扫描图片；旋转页面的坐标归一化基于 PyMuPDF 的页面矩形，极少数异常裁切 PDF 可能需要单独适配。
-
-**端口被占用**
-
-生产模式可用 `PORT=8001 ./start.sh`；开发模式需要同时修改 `dev.sh` 与 `frontend/vite.config.ts` 的代理端口。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；后续按路线图推进：GPU 解析通道与网页抓取、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。

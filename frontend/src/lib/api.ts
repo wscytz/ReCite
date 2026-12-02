@@ -1,9 +1,28 @@
 import type {
+  Annotation,
   ApiSettings,
+  BoardDetail,
+  BoardGraph,
+  BoardSummary,
+  CardSource,
+  CardStatus,
+  ChatMode,
+  Chunk,
   CitationMap,
+  ContextualStats,
+  Deck,
+  DocumentDetail,
   DocumentMeta,
   MaterialKind,
+  PodcastDetail,
+  PodcastSummary,
+  ReviewCard,
+  ReviewStats,
+  ReviewSummary,
+  ServerStatus,
   SnipAttachment,
+  TocEntry,
+  TutorState,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -28,12 +47,14 @@ interface DocumentsResponse {
 
 type StreamEvent =
   | { type: 'citations'; data: CitationMap }
+  | { type: 'tutor'; data: TutorState }
   | { type: 'delta'; content: string }
   | { type: 'error'; message: string }
   | { type: 'done' }
 
 export interface ChatStreamHandlers {
   onCitations: (citations: CitationMap) => void
+  onTutor?: (state: TutorState) => void
   onDelta: (content: string) => void
   onError: (message: string) => void
   onDone: () => void
@@ -48,13 +69,21 @@ export async function listDocuments(): Promise<DocumentMeta[]> {
   return body.documents
 }
 
-export async function getDocumentMeta(docId: string): Promise<DocumentMeta> {
+export async function getDocument(docId: string): Promise<DocumentDetail> {
   const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}`)
   if (!response.ok) {
     throw new ApiError(await extractError(response), response.status)
   }
-  const body = (await response.json()) as DocumentResponse
-  return body.document
+  return (await response.json()) as DocumentDetail
+}
+
+export async function fetchChunk(chunkId: string): Promise<Chunk> {
+  const response = await fetch(`${API_BASE}/api/chunks/${encodeURIComponent(chunkId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { chunk: Chunk }
+  return body.chunk
 }
 
 export async function uploadDocument(
@@ -75,6 +104,27 @@ export async function uploadDocument(
   return body.document
 }
 
+export async function deleteDocument(docId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function reparseDocument(docId: string): Promise<DocumentMeta> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/reparse`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as DocumentResponse
+  return body.document
+}
+
 export async function fetchDocumentBytes(docId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   const response = await fetch(
     `${API_BASE}/api/documents/${encodeURIComponent(docId)}/file`,
@@ -86,6 +136,180 @@ export async function fetchDocumentBytes(docId: string, signal?: AbortSignal): P
   return response.arrayBuffer()
 }
 
+export async function fetchStatus(): Promise<ServerStatus> {
+  const response = await fetch(`${API_BASE}/api/status`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ServerStatus
+}
+
+export async function fetchContextualStats(): Promise<ContextualStats> {
+  const response = await fetch(`${API_BASE}/api/contextual/stats`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ContextualStats
+}
+
+export async function runContextual(): Promise<{ queued: number; document_ids: string[] }> {
+  const response = await fetch(`${API_BASE}/api/contextual/run`, { method: 'POST' })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as { queued: number; document_ids: string[] }
+}
+
+export function podcastAudioUrl(podcastId: string): string {
+  return `${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}/audio`
+}
+
+export async function listPodcasts(): Promise<PodcastSummary[]> {
+  const response = await fetch(`${API_BASE}/api/podcasts`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcasts: PodcastSummary[] }
+  return body.podcasts
+}
+
+export async function createPodcast(input: {
+  doc_ids: string[]
+  title?: string
+  focus?: string
+}): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function loadPodcast(podcastId: string): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function retryPodcast(podcastId: string): Promise<PodcastDetail> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}/retry`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { podcast: PodcastDetail }
+  return body.podcast
+}
+
+export async function deletePodcast(podcastId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/podcasts/${encodeURIComponent(podcastId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function listBoards(): Promise<BoardSummary[]> {  const response = await fetch(`${API_BASE}/api/boards`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { boards: BoardSummary[] }
+  return body.boards
+}
+
+export async function createBoard(title?: string): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title?.trim() || undefined }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function loadBoard(boardId: string): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function saveBoard(
+  boardId: string,
+  graph: BoardGraph,
+  title: string,
+): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, graph }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function deleteBoard(boardId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function listAnnotations(docId: string): Promise<Annotation[]> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { annotations: Annotation[] }
+  return body.annotations
+}
+
+export async function createAnnotation(
+  docId: string,
+  payload: unknown,
+): Promise<Annotation> {
+  const response = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { annotation: Annotation }
+  return body.annotation
+}
+
+export async function deleteAnnotation(docId: string, annotationId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations/${encodeURIComponent(annotationId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
 export interface ChatStreamParams {
   docIds: string[]
   question: string
@@ -93,6 +317,10 @@ export interface ChatStreamParams {
   snip: SnipAttachment | null
   signal: AbortSignal
   handlers: ChatStreamHandlers
+  mode?: ChatMode
+  tutorSessionId?: string | null
+  forceReveal?: boolean
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
 export async function streamChat({
@@ -102,6 +330,10 @@ export async function streamChat({
   snip,
   signal,
   handlers,
+  mode = 'quick',
+  tutorSessionId = null,
+  forceReveal = false,
+  history = [],
 }: ChatStreamParams): Promise<void> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -116,10 +348,23 @@ export async function streamChat({
   if (settings.model.trim()) {
     headers['X-Model'] = settings.model.trim()
   }
+  if (settings.lightModel.trim()) {
+    headers['X-Light-Model'] = settings.lightModel.trim()
+  }
 
   const body: Record<string, unknown> = {
     doc_ids: docIds,
     question,
+    mode,
+  }
+  if (mode === 'socratic') {
+    body.force_reveal = forceReveal
+    if (tutorSessionId) {
+      body.tutor_session_id = tutorSessionId
+    }
+    if (history.length > 0) {
+      body.history = history
+    }
   }
   if (snip) {
     body.image_base64 = snip.imageBase64
@@ -167,6 +412,8 @@ export async function streamChat({
 
     if (event.type === 'citations') {
       handlers.onCitations(event.data)
+    } else if (event.type === 'tutor') {
+      handlers.onTutor?.(event.data)
     } else if (event.type === 'delta') {
       handlers.onDelta(event.content)
     } else if (event.type === 'error') {
@@ -207,6 +454,200 @@ export async function streamChat({
   }
 }
 
+export async function repairDiagram(
+  kind: 'mermaid' | 'markmap',
+  source: string,
+  error: string,
+  settings: ApiSettings,
+): Promise<string | null> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (settings.apiKey.trim()) {
+    headers['X-API-Key'] = settings.apiKey.trim()
+  }
+  if (settings.baseUrl.trim()) {
+    headers['X-Base-URL'] = settings.baseUrl.trim()
+  }
+  if (settings.model.trim()) {
+    headers['X-Model'] = settings.model.trim()
+  }
+  if (settings.lightModel.trim()) {
+    headers['X-Light-Model'] = settings.lightModel.trim()
+  }
+  const response = await fetch(`${API_BASE}/api/diagrams/repair`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind, source, error }),
+  })
+  if (!response.ok) {
+    return null
+  }
+  const body = (await response.json()) as { repaired: string | null }
+  return body.repaired
+}
+
+export async function createCard(payload: {
+  front: string
+  back: string
+  source?: CardSource
+  status?: 'pending' | 'active'
+}): Promise<ReviewCard> {
+  const response = await fetch(`${API_BASE}/api/cards`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function listCards(status?: CardStatus): Promise<ReviewCard[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  const response = await fetch(`${API_BASE}/api/cards${query}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { cards: ReviewCard[] }
+  return body.cards
+}
+
+export async function updateCard(
+  cardId: string,
+  patch: {
+    front?: string
+    back?: string
+    status?: CardStatus
+    deck_id?: string
+  },
+): Promise<ReviewCard> {
+  const response = await fetch(`${API_BASE}/api/cards/${encodeURIComponent(cardId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function deleteCard(cardId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/cards/${encodeURIComponent(cardId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function rateCard(
+  cardId: string,
+  rating: 1 | 2 | 3 | 4,
+  durationMs?: number,
+): Promise<ReviewCard> {
+  const response = await fetch(
+    `${API_BASE}/api/cards/${encodeURIComponent(cardId)}/review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating, duration_ms: durationMs }),
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function undoCardRating(cardId: string): Promise<ReviewCard> {
+  const response = await fetch(
+    `${API_BASE}/api/cards/${encodeURIComponent(cardId)}/undo`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
+export async function fetchReviewQueue(deckId?: string): Promise<ReviewCard[]> {
+  const query = deckId ? `?deck_id=${encodeURIComponent(deckId)}` : ''
+  const response = await fetch(`${API_BASE}/api/review/queue${query}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { cards: ReviewCard[] }
+  return body.cards
+}
+
+export async function fetchReviewSummary(): Promise<ReviewSummary> {
+  const response = await fetch(`${API_BASE}/api/review/summary`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ReviewSummary
+}
+
+export async function fetchReviewStats(days = 30): Promise<ReviewStats> {
+  const response = await fetch(
+    `${API_BASE}/api/review/stats?days=${encodeURIComponent(String(days))}`,
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ReviewStats
+}
+
+export async function createDeck(name: string): Promise<Deck> {
+  const response = await fetch(`${API_BASE}/api/decks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { deck: Deck }
+  return body.deck
+}
+
+export async function deleteDeck(deckId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/decks/${encodeURIComponent(deckId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+}
+
+export async function updateDeck(
+  deckId: string,
+  patch: {
+    exam_date?: string | null
+    clear_exam_date?: boolean
+    desired_retention?: number
+  },
+): Promise<Deck> {
+  const response = await fetch(`${API_BASE}/api/decks/${encodeURIComponent(deckId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { deck: Deck }
+  return body.deck
+}
+
+export type { TocEntry }
+
 async function extractError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown }
@@ -235,6 +676,9 @@ async function extractError(response: Response): Promise<string> {
   }
   if (response.status === 404) {
     return '请求的资源不存在。'
+  }
+  if (response.status === 409) {
+    return '资料还在解析中，请稍候。'
   }
   return `请求失败（HTTP ${response.status}）。`
 }

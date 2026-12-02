@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, List, Loader2, RotateCw } from 'lucide-react'
+import { makeBook } from 'foliate-js/view.js'
+import type { FoliateBook, FoliateView } from 'foliate-js/view.js'
+import { Overlayer } from 'foliate-js/overlayer.js'
+import { ApiError, fetchDocumentBytes } from '../lib/api'
+import { DocumentLibrary } from './DocumentLibrary'
+import type { DocumentMeta, HighlightTarget, MaterialKind, TocEntry } from '../types'
+
+interface EpubViewerProps {
+  document: DocumentMeta
+  documents: DocumentMeta[]
+  selectedDocumentIds: ReadonlySet<string>
+  busy: boolean
+  highlight: HighlightTarget | null
+  onSelectDocument: (docId: string) => void
+  onToggleDocument: (docId: string) => void
+  onRequestAdd: (kind: MaterialKind) => void
+  onNotice: (message: string) => void
+  onDeleteDocument: (docId: string) => void
+  onReparseDocument: (docId: string) => void
+}
+
+function flattenToc(items: unknown, depth = 0): TocEntry[] {
+  if (!Array.isArray(items) || depth > 4) {
+    return []
+  }
+  const entries: TocEntry[] = []
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      continue
+    }
+    const label = String((item as { label?: unknown }).label ?? '').trim()
+    const href = String((item as { href?: unknown }).href ?? '')
+    if (label) {
+      entries.push({ label, href, level: String(depth + 1) })
+    }
+    const nested = (item as { subitems?: unknown; children?: unknown }).subitems ??
+      (item as { children?: unknown }).children
+    entries.push(...flattenToc(nested, depth + 1))
+  }
+  return entries
+}
+
+export function EpubViewer({
+  document,
+  documents,
+  selectedDocumentIds,
+  busy,
+  highlight,
+  onSelectDocument,
+  onToggleDocument,
+  onRequestAdd,
+  onNotice,
+  onDeleteDocument,
+  onReparseDocument,
+}: EpubViewerProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<FoliateView | null>(null)
+  const lastHandledJump = useRef(-1)
+  const readyRef = useRef(false)
+  const pendingJump = useRef<HighlightTarget | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [fraction, setFraction] = useState<number | null>(null)
+  const [toc, setToc] = useState<TocEntry[]>([])
+  const [tocOpen, setTocOpen] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    const controller = new AbortController()
+    const container = containerRef.current
+    if (!container) {
+      return
+    }
+
+    setLoading(true)
+    setLoadError(null)
+    setFraction(null)
+    setToc([])
+    lastHandledJump.current = -1
+    readyRef.current = false
+    pendingJump.current = null
+
+    const view = window.document.createElement('foliate-view') as unknown as FoliateView
+    view.style.cssText = 'display:block;width:100%;height:100%'
+    container.appendChild(view)
+    viewRef.current = view
+
+    const handleRelocate = (event: Event) => {
+      const detail = (event as CustomEvent<{ fraction?: number }>).detail
+      if (typeof detail?.fraction === 'number' && Number.isFinite(detail.fraction)) {
+        setFraction(detail.fraction)
+      }
+    }
+    view.addEventListener('relocate', handleRelocate)
+
+    const load = async () => {
+      try {
+        const bytes = await fetchDocumentBytes(document.id, controller.signal)
+        if (disposed) {
+          return
+        }
+        const file = new File([bytes], document.name || 'book.epub', {
+          type: 'application/epub+zip',
+        })
+        const book: FoliateBook = await makeBook(file)
+        if (disposed) {
+          return
+        }
+        await view.open(book)
+        if (disposed) {
+          return
+        }
+        // foliate opens the book but renders nothing until a page is asked
+        // for; the reference reader calls renderer.next() at this point.
+        try {
+          await view.goToTextStart()
+        } catch {
+          await view.renderer?.next?.()
+        }
+        if (disposed) {
+          return
+        }
+        setToc(flattenToc(book.toc))
+        readyRef.current = true
+        setLoading(false)
+        if (pendingJump.current) {
+          const target = pendingJump.current
+          pendingJump.current = null
+          lastHandledJump.current = target.nonce
+          if (target.chunk.cfi) {
+            void jumpToCfiRef.current(target.chunk.cfi)
+          }
+        }
+      } catch (error) {
+        if (disposed || controller.signal.aborted) {
+          return
+        }
+        setLoadError(
+          error instanceof ApiError || error instanceof Error
+            ? error.message
+            : '无法打开这本 EPUB。',
+        )
+        setLoading(false)
+      }
+    }
+
+    void load()
+
+    return () => {
+      disposed = true
+      controller.abort()
+      view.removeEventListener('relocate', handleRelocate)
+      try {
+        view.close()
+      } catch {
+        // The view may not have opened; nothing to close.
+      }
+      view.remove()
+      viewRef.current = null
+    }
+  }, [document.id, document.name, reloadKey])
+
+  const jumpToCfi = useCallback(
+    async (cfi: string) => {
+      const view = viewRef.current
+      if (!view || !readyRef.current) {
+        return
+      }
+      let resolved
+      try {
+        resolved = view.resolveNavigation(cfi)
+      } catch {
+        onNotice('这条引用的位置无法在电子书中定位。')
+        return
+      }
+      await view.goTo(cfi)
+      if (!resolved) {
+        onNotice('这条引用的位置无法在电子书中定位。')
+        return
+      }
+      const contents = view.renderer?.getContents?.() ?? []
+      const target = contents.find((content) => content.index === resolved.index && content.overlayer)
+      if (!target || !target.overlayer) {
+        return
+      }
+      try {
+        const range = resolved.anchor?.(target.doc)
+        if (!range) {
+          return
+        }
+        target.overlayer.add(cfi, range, Overlayer.highlight)
+        window.setTimeout(() => target.overlayer?.remove(cfi), 1800)
+      } catch {
+        onNotice('这条引用的原文位置可能已变化，已定位到所在章节。')
+      }
+    },
+    [onNotice],
+  )
+
+  // The highlight effect is declared after jumpToCfi; the load effect above
+  // runs first and reads this ref, so a jump requested while the book is
+  // still opening is replayed once it is ready.
+  const jumpToCfiRef = useRef(jumpToCfi)
+  jumpToCfiRef.current = jumpToCfi
+
+  useEffect(() => {
+    if (!highlight || !highlight.chunk.cfi) {
+      return
+    }
+    if (lastHandledJump.current === highlight.nonce) {
+      return
+    }
+    if (!readyRef.current) {
+      pendingJump.current = highlight
+      return
+    }
+    lastHandledJump.current = highlight.nonce
+    void jumpToCfi(highlight.chunk.cfi)
+  }, [highlight, jumpToCfi])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return
+      }
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')
+      ) {
+        return
+      }
+      const view = viewRef.current
+      if (!view || loading) {
+        return
+      }
+      if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+        event.preventDefault()
+        void view.goRight()
+      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault()
+        void view.goLeft()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [loading])
+
+  const progress = useMemo(() => {
+    if (fraction === null) {
+      return 'EPUB'
+    }
+    return `${Math.min(100, Math.max(0, Math.round(fraction * 100)))}%`
+  }, [fraction])
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-white pl-3.5 pr-2.5">
+        <div className="flex min-w-0 flex-1 items-center">
+          <DocumentLibrary
+            activeDocument={document}
+            documents={documents}
+            selectedDocumentIds={selectedDocumentIds}
+            busy={busy}
+            onSelectDocument={onSelectDocument}
+            onToggleDocument={onToggleDocument}
+            onRequestAdd={onRequestAdd}
+            onDeleteDocument={onDeleteDocument}
+            onReparseDocument={onReparseDocument}
+          />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="min-w-[52px] text-right font-mono text-[11px] tabular-nums text-muted">
+            {progress}
+          </span>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setTocOpen((value) => !value)}
+              disabled={loading || toc.length === 0}
+              aria-haspopup="dialog"
+              aria-expanded={tocOpen}
+              title="目录"
+              className="flex h-7 items-center gap-1.5 rounded-md border border-line bg-white px-2 text-[10px] text-[#4A4A4A] transition-colors hover:border-[#CFCFCB] hover:bg-[#F9F9F7] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <List size={12} strokeWidth={1.9} aria-hidden="true" />
+              目录
+            </button>
+            {tocOpen && toc.length > 0 ? (
+              <div
+                role="dialog"
+                aria-label="目录"
+                className="menu-enter absolute right-0 top-[calc(100%+7px)] z-50 max-h-[420px] w-[300px] overflow-y-auto rounded-lg border border-[#DDDDD8] bg-white p-2 shadow-[0_18px_54px_rgba(20,20,20,0.16)]"
+              >
+                {toc.map((entry, index) => (
+                  <button
+                    key={`${entry.href}-${index}`}
+                    type="button"
+                    onClick={() => {
+                      setTocOpen(false)
+                      if (entry.href) {
+                        void viewRef.current?.goTo(entry.href)
+                      }
+                    }}
+                    className="block w-full truncate rounded px-2 py-1.5 text-left text-[11.5px] text-[#454540] hover:bg-[#F5F5F2]"
+                    style={{ paddingLeft: `${8 + (Number(entry.level) - 1) * 14}px` }}
+                    title={entry.label}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex h-7 items-center rounded-md border border-line bg-white">
+            <button
+              type="button"
+              onClick={() => void viewRef.current?.goLeft()}
+              disabled={loading}
+              aria-label="上一页"
+              className="flex h-full w-7 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronLeft size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void viewRef.current?.goRight()}
+              disabled={loading}
+              aria-label="下一页"
+              className="flex h-full w-7 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="relative min-h-0 flex-1 bg-[#F2F2EF]">
+        {loading && !loadError ? (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
+            <Loader2 size={20} className="animate-spin text-[#8B8B86]" aria-hidden="true" />
+            <span className="text-[12px] text-muted">正在打开 EPUB…</span>
+          </div>
+        ) : null}
+
+        {loadError ? (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#F2F2EF] px-6 text-center">
+            <p className="max-w-[420px] text-[13px] leading-5 text-[#9B2C2C]">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setReloadKey((value) => value + 1)}
+              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-[12px] text-[#3D3D3D] transition-colors hover:border-[#CFCFCB]"
+            >
+              <RotateCw size={13} aria-hidden="true" />
+              重试
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          ref={containerRef}
+          role="region"
+          aria-label="EPUB 正文"
+          className="h-full w-full"
+        />
+      </div>
+    </div>
+  )
+}

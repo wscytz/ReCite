@@ -1,8 +1,34 @@
 import ReactMarkdown, { type Components } from 'react-markdown'
+import { Suspense, isValidElement, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { citationKeyFromHref, prepareMarkdown } from '../lib/markdown'
-import type { Chunk, CitationMap, MaterialKind } from '../types'
+import type {
+  ApiSettings,
+  CardSource,
+  Chunk,
+  CitationMap,
+  MaterialKind,
+} from '../types'
 import { CitationBadge } from './CitationBadge'
+
+// Mermaid and Markmap are large; they load only when a diagram is rendered.
+const DiagramBlock = lazy(() =>
+  import('./DiagramBlock').then((module) => ({ default: module.DiagramBlock })),
+)
+
+// Interactive artifacts run inside an isolated sandbox; load the wrapper only
+// when the model actually emits an ```artifact fence.
+const ArtifactBlock = lazy(() =>
+  import('./ArtifactBlock').then((module) => ({ default: module.ArtifactBlock })),
+)
+
+// Declarative components are validated as JSON and rendered by fixed
+// components. The module (and ECharts, one level down) is lazy.
+const DeclarativeBlock = lazy(() =>
+  import('./DeclarativeBlock').then((module) => ({
+    default: module.DeclarativeBlock,
+  })),
+)
 
 interface MarkdownAnswerProps {
   content: string
@@ -10,6 +36,7 @@ interface MarkdownAnswerProps {
   materialKinds: Record<string, MaterialKind>
   activeChunkId: string | null
   streaming: boolean
+  settings: ApiSettings
   onJump: (chunk: Chunk) => void
 }
 
@@ -23,14 +50,42 @@ function plainChildText(children: ReactNode): string {
   return ''
 }
 
+function codeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
+  }
+  if (Array.isArray(node)) {
+    return node.map(codeText).join('')
+  }
+  if (isValidElement(node)) {
+    return codeText((node.props as { children?: ReactNode }).children)
+  }
+  return ''
+}
+
 export function MarkdownAnswer({
   content,
   citations,
   materialKinds,
   activeChunkId,
   streaming,
+  settings,
   onJump,
 }: MarkdownAnswerProps) {
+  const citationSource = useMemo<CardSource | undefined>(() => {
+    const chunk = Object.values(citations)[0]
+    if (!chunk) {
+      return undefined
+    }
+    return {
+      chunk_id: chunk.id,
+      doc_id: chunk.doc_id,
+      doc_name: chunk.doc_name,
+      page: chunk.page,
+      quote: chunk.text.slice(0, 400),
+    }
+  }, [citations])
+
   const components: Components = {
     a({ href, children }) {
       const key = citationKeyFromHref(href)
@@ -103,6 +158,65 @@ export function MarkdownAnswer({
       )
     },
     pre({ children }) {
+      const first = Array.isArray(children) ? children[0] : children
+      if (isValidElement(first)) {
+        const className = (first.props as { className?: string }).className ?? ''
+        const match =
+          /language-(mermaid|markmap|artifact|chart|compare|quiz)/.exec(className)
+        if (match) {
+          const kind = match[1] as
+            | 'mermaid'
+            | 'markmap'
+            | 'artifact'
+            | 'chart'
+            | 'compare'
+            | 'quiz'
+          const source = codeText((first.props as { children?: ReactNode }).children).trim()
+          if (source && kind === 'artifact') {
+            return (
+              <Suspense
+                fallback={
+                  <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 font-mono text-[11.5px] text-muted last:mb-0">
+                    正在加载交互沙箱…
+                  </pre>
+                }
+              >
+                <ArtifactBlock source={source} />
+              </Suspense>
+            )
+          }
+          if (source && (kind === 'chart' || kind === 'compare' || kind === 'quiz')) {
+            return (
+              <Suspense
+                fallback={
+                  <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 font-mono text-[11.5px] text-muted last:mb-0">
+                    正在加载组件…
+                  </pre>
+                }
+              >
+                <DeclarativeBlock
+                  kind={kind}
+                  source={source}
+                  citationSource={citationSource}
+                />
+              </Suspense>
+            )
+          }
+          if (source) {
+            return (
+              <Suspense
+                fallback={
+                  <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 font-mono text-[11.5px] text-muted last:mb-0">
+                    正在加载图表渲染器…
+                  </pre>
+                }
+              >
+                <DiagramBlock kind={kind as 'mermaid' | 'markmap'} source={source} settings={settings} />
+              </Suspense>
+            )
+          }
+        }
+      }
       return (
         <pre className="mb-3 overflow-x-auto rounded-md border border-line bg-[#F7F7F5] p-3 last:mb-0">
           {children}

@@ -16,6 +16,7 @@ import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
 import type {
   ApiSettings,
   ChatMessage as ChatMessageType,
+  ChatMode,
   Chunk,
   DocumentMeta,
   MaterialKind,
@@ -31,6 +32,7 @@ interface ChatPanelProps {
   activeChunkId: string | null
   onClearSnip: () => void
   onJump: (chunk: Chunk) => void
+  onAddToBoard: (message: ChatMessageType) => void
 }
 
 interface ToastState {
@@ -46,10 +48,13 @@ export function ChatPanel({
   activeChunkId,
   onClearSnip,
   onJump,
+  onAddToBoard,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessageType[]>([])
   const [draft, setDraft] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  const [mode, setMode] = useState<ChatMode>('quick')
+  const tutorSessionRef = useRef<string | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -61,9 +66,14 @@ export function ChatPanel({
 
   const selectedDocuments = useMemo(
     () =>
-      documents.filter((document) => selectedDocumentIds.has(document.id)),
+      documents.filter(
+        (document) => selectedDocumentIds.has(document.id) && document.status === 'ready',
+      ),
     [documents, selectedDocumentIds],
   )
+  const pendingSelected = documents.filter(
+    (document) => selectedDocumentIds.has(document.id) && document.status !== 'ready',
+  ).length
   const materialKinds = useMemo(() => {
     const map: Record<string, MaterialKind> = {}
     for (const document of documents) {
@@ -143,8 +153,8 @@ export function ChatPanel({
     return `${role}-${Date.now()}-${idCounter.current}`
   }
 
-  const sendQuestion = () => {
-    const question = draft.trim()
+  const sendQuestion = (options: { forceReveal?: boolean; text?: string } = {}) => {
+    const question = (options.text ?? draft).trim()
     if (!question || isStreaming || !canAsk) {
       return
     }
@@ -179,7 +189,9 @@ export function ChatPanel({
     abortRef.current = controller
 
     const patchAssistant = (
-      patch: Partial<Pick<ChatMessageType, 'content' | 'citations' | 'streaming' | 'error'>>,
+      patch: Partial<
+        Pick<ChatMessageType, 'content' | 'citations' | 'streaming' | 'error' | 'tutor'>
+      >,
       appendContent = false,
     ) => {
       setMessages((current) =>
@@ -195,16 +207,40 @@ export function ChatPanel({
       )
     }
 
+    const history =
+      mode === 'socratic'
+        ? messages
+            .filter(
+              (message) =>
+                !message.streaming && !message.error && message.content.trim(),
+            )
+            .slice(-12)
+            .map((message) => ({
+              role: message.role,
+              content: message.content,
+            }))
+        : []
+
     void streamChat({
       docIds: selectedDocuments.map((document) => document.id),
       question,
       settings,
       snip: attachment,
       signal: controller.signal,
+      mode,
+      tutorSessionId: tutorSessionRef.current,
+      forceReveal: Boolean(options.forceReveal),
+      history,
       handlers: {
         onCitations: (citations) => {
           if (!controller.signal.aborted) {
             patchAssistant({ citations })
+          }
+        },
+        onTutor: (state) => {
+          if (!controller.signal.aborted) {
+            tutorSessionRef.current = state.session_id
+            patchAssistant({ tutor: state })
           }
         },
         onDelta: (content) => {
@@ -305,9 +341,25 @@ export function ChatPanel({
     setMessages([])
     setDraft('')
     setIsStreaming(false)
+    tutorSessionRef.current = null
     stickToBottom.current = true
     onClearSnip()
     textareaRef.current?.focus()
+  }
+
+  const changeMode = (next: ChatMode) => {
+    if (next === mode) {
+      return
+    }
+    setMode(next)
+    tutorSessionRef.current = null
+  }
+
+  const revealAnswer = () => {
+    if (mode !== 'socratic' || isStreaming) {
+      return
+    }
+    sendQuestion({ forceReveal: true, text: '请查看解析并记入错题' })
   }
 
   const handleScroll = () => {
@@ -358,16 +410,50 @@ export function ChatPanel({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={clearConversation}
-          disabled={messages.length === 0}
-          aria-label="清空对话"
-          title="清空对话"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-[#F5F5F2] hover:text-ink disabled:cursor-default disabled:opacity-30"
-        >
-          <RotateCcw size={13} strokeWidth={1.9} aria-hidden="true" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="问答模式"
+            className="flex rounded-md border border-line bg-[#FAFAF8] p-0.5"
+          >
+            {(
+              [
+                { value: 'quick', label: '快查' },
+                { value: 'socratic', label: '深学' },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => changeMode(option.value)}
+                aria-pressed={mode === option.value}
+                title={
+                  option.value === 'quick'
+                    ? '直接回答，适合查事实'
+                    : '苏格拉底导师：先诊断，再逐步引导'
+                }
+                className={`h-5 rounded-[4px] px-1.5 text-[10.5px] font-medium transition-colors ${
+                  mode === option.value
+                    ? 'bg-ink text-white'
+                    : 'text-[#6F6F6A] hover:text-ink'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={clearConversation}
+            disabled={messages.length === 0}
+            aria-label="清空对话"
+            title="清空对话"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-[#F5F5F2] hover:text-ink disabled:cursor-default disabled:opacity-30"
+          >
+            <RotateCcw size={13} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div
@@ -387,10 +473,12 @@ export function ChatPanel({
               {!canAsk ? (
                 <>
                   <h2 className="mt-2 text-[16px] font-semibold tracking-[-0.02em] text-ink">
-                    先勾选资料
+                    {pendingSelected > 0 ? '资料解析中' : '先勾选资料'}
                   </h2>
                   <p className="mt-2 text-[12.5px] leading-[1.7] text-muted">
-                    在左侧「资料库」勾选至少一份 PDF，再开始提问。
+                    {pendingSelected > 0
+                      ? `已勾选的 ${pendingSelected} 份资料还在后台解析，完成后即可提问。`
+                      : '在左侧「资料库」勾选至少一份资料，再开始提问。'}
                   </p>
                 </>
               ) : (
@@ -432,14 +520,26 @@ export function ChatPanel({
           </div>
         ) : (
           <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-4 py-5">
-            {messages.map((message) => (
+            {messages.map((message, index) => (
               <ChatMessage
                 key={message.id}
                 message={message}
                 materialKinds={materialKinds}
                 activeChunkId={activeChunkId}
+                settings={settings}
                 onJump={onJump}
                 onCopyCard={handleCopyCard}
+                onAddToBoard={onAddToBoard}
+                onReveal={revealAnswer}
+                canReveal={
+                  mode === 'socratic' &&
+                  !isStreaming &&
+                  index === messages.length - 1 &&
+                  message.tutor !== undefined &&
+                  ['diagnostic', 'scaffolding', 'retrieval_check'].includes(
+                    message.tutor.state,
+                  )
+                }
               />
             ))}
           </div>
@@ -504,7 +604,9 @@ export function ChatPanel({
                   ? '请先在左侧资料库勾选资料'
                   : snip
                     ? '针对框选区域提问…'
-                    : '针对已勾选资料提问…'
+                    : mode === 'socratic'
+                      ? '深学：先回答导师的探测题…'
+                      : '针对已勾选资料提问…'
               }
               className="block max-h-[116px] min-h-[26px] w-full resize-none bg-transparent px-0.5 py-0.5 text-[13px] leading-[1.6] text-ink placeholder:text-[#7C7C77] focus:outline-none"
             />

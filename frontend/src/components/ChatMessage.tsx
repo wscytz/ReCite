@@ -1,8 +1,10 @@
-import { AlertCircle, Copy } from 'lucide-react'
+import { AlertCircle, Copy, LayoutDashboard, Lightbulb } from 'lucide-react'
 import type {
+  ApiSettings,
   ChatMessage as ChatMessageType,
   Chunk,
   MaterialKind,
+  TutorPhase,
 } from '../types'
 import { MarkdownAnswer } from './MarkdownAnswer'
 
@@ -10,16 +12,32 @@ interface ChatMessageProps {
   message: ChatMessageType
   materialKinds: Record<string, MaterialKind>
   activeChunkId: string | null
+  settings: ApiSettings
   onJump: (chunk: Chunk) => void
   onCopyCard: (message: ChatMessageType) => void
+  onAddToBoard: (message: ChatMessageType) => void
+  onReveal: () => void
+  canReveal: boolean
+}
+
+const TUTOR_META: Record<TutorPhase, { label: string; detail: string }> = {
+  diagnostic: { label: '诊断', detail: '先测一下你的认知基线' },
+  scaffolding: { label: '引导', detail: '不直接给答案，逐步缩小问题' },
+  retrieval_check: { label: '迁移检验', detail: '换个边界条件再确认一次' },
+  consolidation: { label: '修复', detail: '对照解析，误区已送入待审收件箱' },
+  complete: { label: '已掌握', detail: '这轮知识点通过了迁移检验' },
 }
 
 export function ChatMessage({
   message,
   materialKinds,
   activeChunkId,
+  settings,
   onJump,
   onCopyCard,
+  onAddToBoard,
+  onReveal,
+  canReveal,
 }: ChatMessageProps) {
   if (message.role === 'user') {
     return (
@@ -48,6 +66,25 @@ export function ChatMessage({
 
   return (
     <article className="w-full" aria-label="AI 回答" aria-busy={message.streaming}>
+      {message.tutor ? (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-[#FAFAF8] px-2.5 py-1.5 text-[10.5px] leading-4 text-[#6F6F6A]">
+          <span className="font-mono text-[10px] font-medium tracking-[0.04em] text-accent">
+            {TUTOR_META[message.tutor.state].label}
+          </span>
+          <span>{TUTOR_META[message.tutor.state].detail}</span>
+          {message.tutor.state === 'scaffolding' ? (
+            <span className="font-mono tabular-nums">
+              第 {message.tutor.attempt_count} 次尝试
+            </span>
+          ) : null}
+          {message.tutor.misconception ? (
+            <span className="text-[#8A5B18]">
+              误区：{message.tutor.misconception}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {waiting ? (
         <div className="flex h-7 items-center gap-1" role="status">
           <span className="sr-only">正在检索并生成回答</span>
@@ -69,6 +106,7 @@ export function ChatMessage({
           materialKinds={materialKinds}
           activeChunkId={activeChunkId}
           streaming={Boolean(message.streaming)}
+          settings={settings}
           onJump={onJump}
         />
       ) : null}
@@ -84,7 +122,17 @@ export function ChatMessage({
       ) : null}
 
       {!message.streaming && message.content && !message.error ? (
-        <div className="mt-3 border-t border-line/70 pt-2.5">
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2.5">
+          {canReveal ? (
+            <button
+              type="button"
+              onClick={onReveal}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#E6D8BC] bg-[#FFFBF2] px-2 text-[11px] text-[#8A5B18] transition-colors hover:bg-[#FBF2E1]"
+            >
+              <Lightbulb size={12} strokeWidth={1.9} aria-hidden="true" />
+              查看解析并记入错题
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => onCopyCard(message)}
@@ -92,6 +140,14 @@ export function ChatMessage({
           >
             <Copy size={12} strokeWidth={1.9} aria-hidden="true" />
             复制 Markdown 卡片
+          </button>
+          <button
+            type="button"
+            onClick={() => onAddToBoard(message)}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-[#777772] transition-colors hover:bg-[#F5F5F2] hover:text-ink"
+          >
+            <LayoutDashboard size={12} strokeWidth={1.9} aria-hidden="true" />
+            加入白板
           </button>
         </div>
       ) : null}

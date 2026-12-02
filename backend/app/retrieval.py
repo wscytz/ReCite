@@ -1,7 +1,13 @@
-"""In-memory BM25 index, cached per selected-document set."""
+"""Retrieval: the LanceDB index first, in-memory jieba + BM25 as the fallback.
+
+Both channels return the same chunk shape and the same “top-k across the
+selected documents” semantics, so the chat protocol does not care which one
+answered.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -12,14 +18,125 @@ from typing import Any
 import jieba
 from rank_bm25 import BM25Okapi
 
-from .store import chunks_path, load_chunks
+from . import embeddings, index, rerank, store
 
 jieba.setLogLevel(logging.ERROR)
 
 TOP_K = 6
+RERANK_CANDIDATES = 30
 _CACHE_LIMIT = 6
 _cache: OrderedDict[str, "_IndexEntry"] = OrderedDict()
 _cache_lock = RLock()
+
+logger = logging.getLogger(__name__)
+
+
+# --- primary: search index ---------------------------------------------------
+
+
+async def retrieve_top_chunks(
+    doc_ids: str | Sequence[str],
+    question: str,
+    top_k: int = TOP_K,
+) -> list[dict[str, Any]]:
+    """Rank chunks across the selected documents for one question."""
+
+    normalized_ids = _normalize_doc_ids(doc_ids)
+    if not normalized_ids:
+        return []
+
+    rerank_config = rerank.settings()
+    # A reranker needs a wider net than the final answer: recall first, then
+    # precision. Without one, ask the index for exactly what the prompt needs.
+    candidate_k = min(RERANK_CANDIDATES, max(top_k * 5, top_k)) if rerank_config is not None else top_k
+
+    documents = [store.load_document(doc_id) for doc_id in normalized_ids]
+    found: list[dict[str, Any]] | None = None
+    try:
+        found = await _from_index(documents, question, candidate_k)
+    except Exception as exc:  # the index is a cache; never let it break a question
+        logger.warning("Search index unavailable, falling back to BM25: %s", exc.__class__.__name__)
+
+    if found is None:
+        found = retrieve_top_chunks_bm25(normalized_ids, question, candidate_k)
+    return await _maybe_rerank(question, found, top_k, rerank_config)
+
+
+async def _maybe_rerank(
+    question: str,
+    found: list[dict[str, Any]],
+    top_k: int,
+    config: rerank.RerankConfig | None,
+) -> list[dict[str, Any]]:
+    if config is None or not found:
+        return found[:top_k]
+
+    try:
+        order = await rerank.rerank(
+            question,
+            [index.index_text(chunk) for chunk in found],
+            top_n=top_k,
+            config=config,
+        )
+    except Exception as exc:
+        # A reranker is an optimization, not a dependency.
+        logger.warning("Reranker unavailable, using the recall order: %s", exc.__class__.__name__)
+        return found[:top_k]
+
+    if not order:
+        return found[:top_k]
+
+    selected = [found[position] for position in order if 0 <= position < len(found)]
+    if len(selected) < top_k:
+        selected_ids = {str(chunk["id"]) for chunk in selected}
+        selected.extend(chunk for chunk in found if str(chunk["id"]) not in selected_ids)
+    return selected[:top_k]
+
+
+async def _from_index(
+    documents: list[dict[str, Any]],
+    question: str,
+    top_k: int,
+) -> list[dict[str, Any]] | None:
+    doc_ids = [document["id"] for document in documents]
+
+    # Vectors only help when every selected document has them; a mix would
+    # rank embedded documents unfairly against non-embedded ones.
+    query_vector: list[float] | None = None
+    config = embeddings.embedding_config()
+    if config and documents and all(_is_embedded(document) for document in documents):
+        query_vector = (await embeddings.embed_texts(config, [question]))[0]
+
+    ranked_ids = await asyncio.to_thread(
+        index.current().search,
+        question,
+        doc_ids,
+        top_k=top_k,
+        query_vector=query_vector,
+    )
+    if not ranked_ids and any(document["index_state"] == "none" for document in documents):
+        # Indexed nowhere yet (e.g. right after a legacy import).
+        return None
+
+    by_id = store.load_chunks_by_ids(ranked_ids)
+    return [by_id[chunk_id] for chunk_id in ranked_ids if chunk_id in by_id]
+
+
+def _is_embedded(document: dict[str, Any]) -> bool:
+    return document["index_state"] == "vector" and int(document["chunk_count"]) > 0
+
+
+def retrieve_top_chunks_sync(
+    doc_ids: str | Sequence[str],
+    question: str,
+    top_k: int = TOP_K,
+) -> list[dict[str, Any]]:
+    """Blocking variant for scripts and tests."""
+
+    return asyncio.run(retrieve_top_chunks(doc_ids, question, top_k))
+
+
+# --- fallback: in-memory BM25 ------------------------------------------------
 
 
 @dataclass(slots=True)
@@ -39,7 +156,7 @@ def tokenize(text: str) -> list[str]:
     ]
 
 
-def retrieve_top_chunks(
+def retrieve_top_chunks_bm25(
     doc_ids: str | Sequence[str],
     question: str,
     top_k: int = TOP_K,
@@ -62,10 +179,15 @@ def retrieve_top_chunks(
 
     ranked = sorted(
         range(len(entry.chunks)),
-        key=lambda index: float(scores[index]),
+        key=lambda position: float(scores[position]),
         reverse=True,
     )
-    return [entry.chunks[index] for index in ranked[: min(top_k, len(entry.chunks))]]
+    return [entry.chunks[position] for position in ranked[: min(top_k, len(entry.chunks))]]
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
 
 
 def _normalize_doc_ids(doc_ids: str | Sequence[str]) -> tuple[str, ...]:
@@ -80,10 +202,8 @@ def _normalize_doc_ids(doc_ids: str | Sequence[str]) -> tuple[str, ...]:
 
 def _get_index(doc_ids: tuple[str, ...]) -> _IndexEntry:
     cache_key = "|".join(doc_ids)
-    signature = tuple(
-        (doc_id, chunks_path(doc_id).stat().st_mtime_ns)
-        for doc_id in doc_ids
-    )
+    # The revision bumps whenever a document's chunks are rewritten.
+    signature = tuple((doc_id, store.document_revision(doc_id)) for doc_id in doc_ids)
 
     with _cache_lock:
         cached = _cache.get(cache_key)
@@ -93,9 +213,9 @@ def _get_index(doc_ids: tuple[str, ...]) -> _IndexEntry:
 
     chunks: list[dict[str, Any]] = []
     for doc_id in doc_ids:
-        chunks.extend(load_chunks(doc_id))
+        chunks.extend(store.load_chunks(doc_id))
 
-    corpus = [tokenize(str(chunk.get("text", ""))) for chunk in chunks]
+    corpus = [tokenize(index.index_text(chunk)) for chunk in chunks]
     bm25 = BM25Okapi(corpus) if corpus else None
     entry = _IndexEntry(signature=signature, chunks=chunks, bm25=bm25)
 

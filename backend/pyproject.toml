@@ -1,0 +1,36 @@
+[project]
+name = "justasimple-reader-backend"
+version = "0.3.0"
+description = "Local-first source-linked reader: FastAPI control plane, persistent job queue, hybrid retrieval, Socratic tutor and FSRS review."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn[standard]==0.55.0",
+    "pymupdf==1.26.7",
+    "rank-bm25==0.2.2",
+    "jieba==0.42.1",
+    "openai==3.61.0",
+    "python-multipart==0.0.34",
+    "python-dotenv==1.2.4",
+    "lancedb==0.42.1",
+    "litellm==1.112.0",
+    "lxml>=6.0",
+    "fsrs==6.3.4",
+    "mcp==2.3.0",
+    "genanki==0.13.1",
+    "httpx==0.29.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+# Heavy document-parsing stack. Only the worker process imports these; the API
+# runtime must never depend on them.
+worker = ["docling==2.155.0"]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

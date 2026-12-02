@@ -1,4 +1,5 @@
-"""Regression guards for the two fragile backend contracts.
+"""Regression guards for the two original contracts: normalized per-block
+bboxes, and stable page-accurate lexical retrieval.
 
 Run from the backend directory:
 
@@ -37,36 +38,25 @@ def parsed(pdf_bytes: bytes) -> tuple[list[dict[str, Any]], int]:
 
 @pytest.fixture()
 def temp_store(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     pdf_bytes: bytes,
     parsed: tuple[list[dict[str, Any]], int],
 ) -> Any:
-    """Persist the fixture into a throwaway store, never backend/data/docs."""
-
-    docs_dir = tmp_path / "docs"
-    monkeypatch.setattr(store, "DOCS_DIR", docs_dir)
+    """Persist the fixture into the throwaway store (conftest isolates it)."""
 
     chunks, page_count = parsed
     store.save_document(
         doc_id=DOC_ID,
-        pdf_bytes=pdf_bytes,
+        source_bytes=pdf_bytes,
         meta={
-            "id": DOC_ID,
             "name": DOC_NAME,
             "kind": "textbook",
+            "format": "pdf",
             "pages": page_count,
-            "chunk_count": len(chunks),
-            "size": len(pdf_bytes),
             "created_at": "2026-01-01T00:00:00Z",
         },
         chunks=chunks,
     )
-    retrieval._cache.clear()
-    try:
-        yield docs_dir
-    finally:
-        retrieval._cache.clear()
+    yield store.load_document(DOC_ID)
 
 
 def test_extract_chunks_are_page_local_with_per_block_bboxes(
@@ -143,11 +133,11 @@ def test_extract_chunks_are_page_local_with_per_block_bboxes(
     ), "Dual-column page should retain separate left- and right-column boxes"
 
 
-def test_bm25_retrieval_is_stable_and_page_accurate(temp_store: Path) -> None:
-    # The fixture persisted into tmp_path, so retrieval cannot touch the real
-    # backend/data/docs directory.
-    assert store.DOCS_DIR == temp_store
-    assert (temp_store / DOC_ID / store.CHUNKS_FILENAME).is_file()
+def test_bm25_retrieval_is_stable_and_page_accurate(temp_store: dict) -> None:
+    # The fixture lives in the isolated store, so retrieval cannot touch the
+    # real backend/data directory.
+    assert temp_store["id"] == DOC_ID and temp_store["chunk_count"] > 0
+    assert store.pdf_path(DOC_ID).is_file()
 
     cases: list[tuple[str, int, str, tuple[str, ...]]] = [
         ("候鸟迁徙", 5, f"{DOC_ID}_p5_0", ("候鸟", "迁徙")),
@@ -155,9 +145,9 @@ def test_bm25_retrieval_is_stable_and_page_accurate(temp_store: Path) -> None:
     ]
 
     for query, expected_page, expected_id, anchors in cases:
-        first = retrieval.retrieve_top_chunks(DOC_ID, query, top_k=3)
+        first = retrieval.retrieve_top_chunks_bm25(DOC_ID, query, top_k=3)
         # A second call exercises the cached index and must rank identically.
-        second = retrieval.retrieve_top_chunks(DOC_ID, query, top_k=3)
+        second = retrieval.retrieve_top_chunks_bm25(DOC_ID, query, top_k=3)
 
         assert first, f"No retrieval result for {query!r}"
         assert first[0]["doc_id"] == DOC_ID
