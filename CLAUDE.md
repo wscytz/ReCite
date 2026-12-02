@@ -160,6 +160,7 @@ citations → delta* → (error?) → done
 - 卡片复习采用**只追加**日志：`reviews` 表只插入、不改写。误评撤销是追加一条 `op='undo'` 并指向被撤销的 `seq`；卡片当前 FSRS 状态永远由日志重放得出，不把重放结果当作唯一真相。
 - 卡片状态只允许 `pending`（待审收件箱）→ `active`（参与调度）/ `suspended`。只有 `active` 卡片进入复习队列与就绪度统计。
 - FSRS 参数：默认牌组追问保留率 0.85；距考试 30 天内自动改为 0.90，并把最大间隔截断为剩余天数的一半（至少 1 天）。学习/重学步长保持 1 天以内。
+- 卡片来源带 `chunk_id` 时，复习面板可跳到原文：`GET /api/chunks/{chunk_id}` 只读返回该 chunk（含 bboxes 与 selectors），前端必须复用既有 highlight / 引用跳转链路，禁止另建一套定位。
 - 考期、保留率与卡片内容属于用户数据，存 SQLite，不存 `localStorage`；`localStorage` 仍只放 API 配置与上次展示文档。
 
 ### 11. 导出与备份
