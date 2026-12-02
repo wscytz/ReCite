@@ -135,6 +135,19 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 - 刻意不做：把重型解析放进 API 进程、同步上传解析、LightRAG 默认底座、桌面打包（Tauri + PyInstaller）、容器化。
 - 想做新功能时先写一句「它解决哪个已观察到的痛点、怎么验证」。写不出来就不做。
 
+## 真实检索评测
+
+不要在开发时凭空编题。真实使用中遇到「书里有但没搜到」「排在后面被截断」「引用指错段落」时，追加一行到 `docs/eval_cases.jsonl`：
+
+- `question`：当时的原问题；
+- `source`：资料名与页/章节（扫描件注明 OCR 输出页与原始页）；
+- `expected`：预期命中的页与原文短引文；
+- `observed`：实际 Top-6 页序与预期名次；
+- `issue`：一句话说明是召回、排序还是定位问题；
+- `date`：记录日期。
+
+攒到 15–20 条真实错题后再调检索，比人工编 50 题更能指导优化。
+
 ## 排障顺序
 
 1. **资料停在排队 / 解析中**：看 `/api/status` 的 `worker_alive` 与 `pending_jobs`；Worker 日志在启动它的终端，或 `WORKER_LOG_LEVEL=DEBUG` 重跑。

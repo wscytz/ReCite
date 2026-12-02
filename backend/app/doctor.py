@@ -148,6 +148,7 @@ def render(info: dict[str, Any]) -> str:
         lines.append(f"模型: {ctx['model'] or '默认模型'}")
         lines.append(f"限制: 单文档约 {ctx['max_doc_chars']} 字符 / 最多 {ctx['max_chunks']} 个片段")
         lines.append("效果: 索引含背景摘要；回答提示词仍只使用原始片段。")
+        lines.append("用量: GET /api/contextual/stats（prompt / cached tokens 与 cache_read_ratio）")
     else:
         lines.append(f"原因: {ctx['reason'] or '未配置'}")
         lines.append("影响: 只使用原始片段与标题检索，不产生后台模型调用。")
