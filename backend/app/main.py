@@ -18,7 +18,6 @@ from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,7 +26,20 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import annotations, cards, db, embeddings, export, handlers, jobs, parsers, store, tutor
+from . import (
+    annotations,
+    cards,
+    contextual,
+    db,
+    embeddings,
+    export,
+    handlers,
+    jobs,
+    parsers,
+    rerank,
+    store,
+    tutor,
+)
 from .llm import (
     SnipContext,
     base_url_is_valid,
@@ -39,7 +51,7 @@ from .llm import (
     safe_error_message,
     stream_completion,
 )
-from .paths import BACKEND_DIR, PROJECT_DIR
+from .paths import PROJECT_DIR
 from .retrieval import retrieve_top_chunks
 from .schemas import (
     CardCreateRequest,
@@ -52,8 +64,6 @@ from .schemas import (
 )
 
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
-
-load_dotenv(BACKEND_DIR / ".env")
 
 MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 MAX_SNIP_IMAGE_BYTES = 8 * 1024 * 1024
@@ -137,6 +147,8 @@ async def status() -> dict[str, Any]:
         "pending_jobs": jobs.pending_count(),
         "embedding": {**embedding, "indexed_documents": sum(d["index_state"] == "vector" for d in documents)},
         "parser": {"pdf": pdf_parser, "docling": parsers.docling_pdf.available()},
+        "contextual": contextual.settings().describe(),
+        "rerank": rerank.describe(),
     }
 
 
@@ -259,6 +271,64 @@ async def reparse_document(doc_id: str) -> dict[str, Any]:
     store.update_document(doc_id, status="queued", error=None)
     handlers.enqueue_parse(doc_id, force=True)
     return {"document": store.load_document(doc_id)}
+
+
+# --- contextual retrieval (Phase 3) -----------------------------------------
+
+
+@app.post("/api/documents/{doc_id}/contextualize", status_code=202)
+async def contextualize_document(doc_id: str) -> dict[str, Any]:
+    try:
+        document = store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+    if document["status"] != "ready":
+        raise HTTPException(status_code=409, detail="资料尚未解析完成。")
+    settings = contextual.settings()
+    if not settings.available:
+        raise HTTPException(status_code=409, detail=settings.reason or "上下文检索未配置。")
+    if document["context_state"] in {"queued", "generating"}:
+        return {"document": document, "queued": False}
+    if document["context_state"] == "ready":
+        return {"document": document, "queued": False}
+
+    store.set_context_state(doc_id, "queued", model=settings.config.model if settings.config else None)
+    handlers.enqueue_contextualize(doc_id)
+    return {"document": store.load_document(doc_id), "queued": True}
+
+
+@app.post("/api/contextual/run", status_code=202)
+async def run_contextual_retrieval() -> dict[str, Any]:
+    settings = contextual.settings()
+    if not settings.available:
+        raise HTTPException(status_code=409, detail=settings.reason or "上下文检索未配置。")
+
+    queued: list[str] = []
+    for document in store.list_documents():
+        if document["status"] != "ready":
+            continue
+        if document["context_state"] not in {"none", "failed"}:
+            continue
+        store.set_context_state(
+            document["id"],
+            "queued",
+            model=settings.config.model if settings.config else None,
+        )
+        handlers.enqueue_contextualize(document["id"])
+        queued.append(document["id"])
+    return {"queued": len(queued), "document_ids": queued}
+
+
+@app.get("/api/contextual/stats")
+async def contextual_stats() -> dict[str, Any]:
+    settings = contextual.settings()
+    return {
+        **settings.describe(),
+        **store.context_totals(),
+        "usage": store.llm_usage_summary(contextual.PURPOSE),
+        "rerank": rerank.describe(),
+        "pending_jobs": jobs.pending_count(),
+    }
 
 
 # --- annotations (W3C Web Annotation Data Model) ----------------------------

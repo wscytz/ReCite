@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from . import paths
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BUSY_TIMEOUT_MS = 5_000
 
 _migrate_lock = threading.Lock()
@@ -161,6 +162,44 @@ _MIGRATIONS: list[tuple[int, str]] = [
         VALUES ('default', '默认牌组', NULL, 0.85, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         """,
     ),
+    (
+        3,
+        """
+        -- Contextual Retrieval: a short, generated scene-setting prefix per
+        -- chunk. It is indexed and embedded, never sent to the answer model.
+        ALTER TABLE chunks ADD COLUMN context TEXT NOT NULL DEFAULT '';
+        ALTER TABLE documents ADD COLUMN context_state TEXT NOT NULL DEFAULT 'none';
+        ALTER TABLE documents ADD COLUMN context_model TEXT;
+        ALTER TABLE documents ADD COLUMN context_error TEXT;
+        ALTER TABLE documents ADD COLUMN context_updated_at TEXT;
+
+        -- Reuse generated contexts after a re-parse when the chunk text has
+        -- not changed. Keyed per document: the same sentence elsewhere has a
+        -- different place in the argument.
+        CREATE TABLE chunk_context_cache (
+            doc_id     TEXT NOT NULL,
+            text_hash  TEXT NOT NULL,
+            context    TEXT NOT NULL,
+            model      TEXT,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (doc_id, text_hash)
+        );
+
+        -- Token accounting for background model calls. Only provider-reported
+        -- cached tokens are stored; nothing here is estimated.
+        CREATE TABLE llm_usage (
+            id                INTEGER PRIMARY KEY AUTOINCREMENT,
+            purpose           TEXT NOT NULL,
+            doc_id            TEXT,
+            model             TEXT NOT NULL,
+            prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            cached_tokens     INTEGER NOT NULL DEFAULT 0,
+            created_at        TEXT NOT NULL
+        );
+        CREATE INDEX llm_usage_purpose ON llm_usage (purpose, created_at);
+        """,
+    ),
 ]
 
 
@@ -207,6 +246,35 @@ def transaction() -> Iterator[sqlite3.Connection]:
         connection.execute("COMMIT")
 
 
+def _enable_wal(connection: sqlite3.Connection) -> None:
+    """Switch to WAL, tolerating another process doing the same switch.
+
+    Two processes starting at once both issue ``PRAGMA journal_mode = WAL``;
+    SQLite can refuse one with "database is locked" while the other holds its
+    write lock. The setting only needs to be applied once, so retry briefly
+    and then accept an already-WAL database.
+    """
+
+    for attempt in range(10):
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = NORMAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                raise
+            try:
+                mode = str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            except sqlite3.OperationalError:
+                mode = ""
+            if mode == "wal":
+                connection.execute("PRAGMA synchronous = NORMAL")
+                return
+            if attempt == 9:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def initialize() -> None:
     """Create the data directory, enable WAL, and apply pending migrations."""
 
@@ -217,8 +285,7 @@ def initialize() -> None:
     try:
         paths.DOCS_DIR.mkdir(parents=True, exist_ok=True)
         with connect() as connection:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = NORMAL")
+            _enable_wal(connection)
 
         with _migrate_lock:
             if paths.DB_PATH in _migrated_dbs:

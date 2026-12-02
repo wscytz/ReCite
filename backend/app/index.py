@@ -78,12 +78,22 @@ def sanitize_query(text: str) -> str:
 
 
 def index_text(chunk: dict[str, Any]) -> str:
-    """The text that gets indexed: the section heading helps a paragraph that
-    starts with "上述方法…" stay findable."""
+    """The text that gets indexed.
 
+    A generated context comes first: it names the section and topic a
+    paragraph belongs to, so "上述方法" stays findable. The heading is the
+    parser's own signal and remains useful when context is absent.
+    """
+
+    parts: list[str] = []
+    context = str(chunk.get("context") or "").strip()
+    if context:
+        parts.append(context)
     heading = str(chunk.get("heading") or "").strip()
-    body = str(chunk.get("text", ""))
-    return f"{heading}\n{body}" if heading else body
+    if heading:
+        parts.append(heading)
+    parts.append(str(chunk.get("text", "")))
+    return "\n".join(part for part in parts if part)
 
 
 # --- the index --------------------------------------------------------------

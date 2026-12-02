@@ -8,8 +8,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_DIR = BACKEND_DIR.parent
+
+# The API and the worker are separate processes. Loading here, before any
+# settings are read, gives both the same backend/.env defaults.
+load_dotenv(BACKEND_DIR / ".env")
 
 
 def _data_dir() -> Path:

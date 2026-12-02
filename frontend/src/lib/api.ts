@@ -6,6 +6,7 @@ import type {
   ChatMode,
   Chunk,
   CitationMap,
+  ContextualStats,
   Deck,
   DocumentDetail,
   DocumentMeta,
@@ -136,6 +137,22 @@ export async function fetchStatus(): Promise<ServerStatus> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as ServerStatus
+}
+
+export async function fetchContextualStats(): Promise<ContextualStats> {
+  const response = await fetch(`${API_BASE}/api/contextual/stats`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ContextualStats
+}
+
+export async function runContextual(): Promise<{ queued: number; document_ids: string[] }> {
+  const response = await fetch(`${API_BASE}/api/contextual/run`, { method: 'POST' })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as { queued: number; document_ids: string[] }
 }
 
 export async function listAnnotations(docId: string): Promise<Annotation[]> {

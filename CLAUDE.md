@@ -181,6 +181,19 @@ citations → delta* → (error?) → done
 - MCP 服务不得导入 `app.main`、Docling 或任何 Worker 重型依赖；不得输出 API Key、`.env` 内容或绝对路径以外的私密信息。
 - 运行方式固定为 `cd backend && uv run python -m app.mcp_server`；依赖 `mcp` 已加入主依赖。
 
+### 13. 上下文检索与重排（Phase 3）
+
+- 上下文只在索引侧生成与使用：每个 Chunk 的 `context` 存在 SQLite 独立列，拼接进 LanceDB 全文与 embedding 的索引文本；送入回答模型的 `<sources>` 仍然只用 `text`，**禁止**把 `context` 拼进提示词。
+- 上下文由 Worker 的 `contextualize` 任务生成，模型配置只读后端 `.env`（`OPENAI_*`，优先 `OPENAI_LIGHT_MODEL`）；**禁止**把 API Key 写进 job payload、数据库或前端可见字段。前端里的模型设置不参与后台索引。
+- 未显式设置 `CONTEXTUAL_RETRIEVAL=1` 时不产生任何模型调用；没有后端模型配置时文档保持 `context_state=none`，接口返回清晰原因。
+- `documents.context_state` 只允许 `none` / `queued` / `generating` / `ready` / `failed`；`context_error` 存可读失败原因。重解析把状态重置为 `none`，但不删除已有的上下文缓存。
+- 每个 Chunk 的上下文按 `(doc_id, text_hash)` 缓存；重解析后文本未变的 Chunk 直接复用，不重复调用模型。
+- 生成时必须把整篇文档（或窗口）作为稳定前缀、Chunk 作为可变尾部，以利用提供方的自动提示缓存；用量写入 `llm_usage`，`cached_tokens` 只从 provider usage 读取，**禁止**估算。
+- 上下文摘要禁止复述原文、禁止回答问题、禁止引入资料外事实；模型输出空串或多余前缀时先清洗，清洗后为空则退回到「第 N 页 · 章节」式元数据上下文。
+- 重排（rerank）可选：只有配置 `RERANK_BASE_URL` + `RERANK_MODEL` 时启用；先召回候选 Top-30，再按重排返回的 0 基下标取 Top-6。重排超时或报错必须回退原顺序，绝不阻断问答。
+- `GET /api/contextual/stats` 的缓存命中率 = `cached_tokens / prompt_tokens`（没有输入 token 时为 0），只统计 `purpose='contextual'` 的调用。
+- 自动触发：`handle_index` 成功后，若功能可用且 `context_state=none`，入队 `contextualize`；上下文就绪后重新入队 `index`。`failed` 不自动重试，由用户显式触发。
+
 ## 迭代纪律
 
 - 只修改当前任务严格需要的文件；加后端逻辑时不要顺手重写不相关 UI。

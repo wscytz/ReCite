@@ -14,7 +14,7 @@ import logging
 import time
 from typing import Any
 
-from . import db, embeddings, index, jobs, parsers, store
+from . import contextual, db, embeddings, index, jobs, parsers, store
 from .jobs import Job, JobFailed
 from .llm import safe_error_message
 
@@ -25,7 +25,7 @@ EMPTY_EPUB_HINT = "EPUB 中没有可提取的文字章节。"
 
 # Parsing an intact file rarely succeeds on a second try; talking to an
 # embedding provider or writing the index can.
-MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3}
+MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3, "contextualize": 2}
 
 
 def enqueue_parse(doc_id: str, *, force: bool = False) -> str:
@@ -42,6 +42,15 @@ def enqueue_reindex() -> str:
 
 def enqueue_unindex(doc_id: str) -> str:
     return jobs.enqueue("unindex", {"doc_id": doc_id}, dedupe_key=f"unindex:{doc_id}", max_attempts=MAX_ATTEMPTS["unindex"])
+
+
+def enqueue_contextualize(doc_id: str) -> str:
+    return jobs.enqueue(
+        "contextualize",
+        {"doc_id": doc_id},
+        dedupe_key=f"contextualize:{doc_id}",
+        max_attempts=MAX_ATTEMPTS["contextualize"],
+    )
 
 
 # --- parse ------------------------------------------------------------------
@@ -161,6 +170,12 @@ def handle_index(job: Job, report) -> None:
     store.update_document(doc_id, index_state="vector" if vectors is not None else "fts", status=status)
     report(progress=100)
 
+    # Contextual retrieval is optional and only runs when the worker has its
+    # own model configuration. A failed run is not retried here: the user can
+    # trigger it explicitly after fixing the cause.
+    if contextual.available() and store.load_document(doc_id).get("context_state") == "none":
+        enqueue_contextualize(doc_id)
+
 
 async def _embed_document(config, doc_id: str, chunks: list[dict[str, Any]], report) -> list[list[float]]:
     dimension = await embeddings.embedding_dimension(config)
@@ -178,6 +193,135 @@ async def _embed_document(config, doc_id: str, chunks: list[dict[str, Any]], rep
         vectors.extend(await embeddings.embed_texts(config, texts[start : start + step]))
         report(progress=92 + int(8 * min(1.0, (start + step) / max(1, len(texts)))))
     return vectors
+
+
+# --- contextual retrieval ---------------------------------------------------
+
+
+def handle_contextualize(job: Job, report) -> None:
+    doc_id = str(job.payload.get("doc_id") or "")
+    document = store.load_document_safe(doc_id)
+    if document is None:
+        raise JobFailed("资料已被移除。", retryable=False)
+    if document["status"] != "ready":
+        raise JobFailed("资料尚未解析完成，不能生成检索上下文。", retryable=False)
+
+    settings = contextual.settings()
+    if not settings.available or settings.config is None:
+        raise JobFailed(settings.reason or "上下文检索没有配置模型。", retryable=False)
+    config = settings.config
+
+    chunks = store.load_chunks(doc_id)
+    if not chunks:
+        store.set_context_state(doc_id, "failed", model=config.model, error="资料没有可用的文字片段。")
+        raise JobFailed("资料没有可用的文字片段。", retryable=False)
+    limit = contextual.max_chunks()
+    if len(chunks) > limit:
+        raise JobFailed(
+            f"资料包含 {len(chunks)} 个片段，超过上下文检索上限 {limit}；"
+            "可在 backend/.env 调整 CONTEXTUAL_MAX_CHUNKS，或先拆分资料。",
+            retryable=False,
+        )
+
+    store.set_context_state(doc_id, "generating", model=config.model)
+    try:
+        reused = _reuse_cached_contexts(doc_id, chunks)
+        pending = [chunk for chunk in chunks if not chunk.get("context")]
+        report(progress=2)
+        if pending:
+            positions = {str(chunk["id"]): position for position, chunk in enumerate(chunks)}
+            doc_block = contextual.document_block(chunks)
+            asyncio.run(
+                _generate_contexts(
+                    config=config,
+                    document=document,
+                    chunks=chunks,
+                    pending=pending,
+                    doc_block=doc_block,
+                    positions=positions,
+                    doc_id=doc_id,
+                    report=report,
+                )
+            )
+        store.set_context_state(doc_id, "ready", model=config.model)
+    except Exception as exc:
+        message = safe_error_message(exc, config.api_key)
+        store.set_context_state(doc_id, "failed", model=config.model, error=message)
+        if isinstance(exc, JobFailed):
+            raise
+        raise JobFailed("生成检索上下文失败：" + message) from exc
+
+    if reused:
+        logger.info("Reused %s cached contexts for %s", reused, doc_id)
+    enqueue_index(doc_id)
+    report(progress=100)
+
+
+def _reuse_cached_contexts(doc_id: str, chunks: list[dict[str, Any]]) -> int:
+    """Fill contexts for unchanged chunk text without another model call."""
+
+    missing = [chunk for chunk in chunks if not chunk.get("context")]
+    if not missing:
+        return 0
+    hashes = {str(chunk["id"]): contextual.text_hash(str(chunk.get("text") or "")) for chunk in missing}
+    cached = store.load_context_cache(doc_id, list(hashes.values()))
+    reused = 0
+    for chunk in missing:
+        hit = cached.get(hashes[str(chunk["id"])])
+        if hit and str(hit.get("context") or "").strip():
+            context = str(hit["context"])
+            store.save_chunk_context(doc_id, str(chunk["id"]), context)
+            chunk["context"] = context
+            reused += 1
+    return reused
+
+
+async def _generate_contexts(
+    *,
+    config,
+    document: dict[str, Any],
+    chunks: list[dict[str, Any]],
+    pending: list[dict[str, Any]],
+    doc_block: str | None,
+    positions: dict[str, int],
+    doc_id: str,
+    report,
+) -> None:
+    semaphore = asyncio.Semaphore(contextual.CONCURRENCY)
+    total = len(pending)
+    done = 0
+
+    async def one(chunk: dict[str, Any]) -> None:
+        nonlocal done
+        position = positions.get(str(chunk["id"]), 0)
+        source = doc_block if doc_block is not None else contextual.window_block(chunks, position)
+        async with semaphore:
+            raw, usage = await contextual.generate_one(
+                config,
+                source,
+                str(document["name"]),
+                chunk,
+            )
+        context = contextual.clean_context(raw) or contextual.metadata_context(str(document["name"]), chunk)
+        text_hash = contextual.text_hash(str(chunk.get("text") or ""))
+        store.save_chunk_context(doc_id, str(chunk["id"]), context)
+        store.save_context_cache(doc_id, text_hash, context, config.model)
+        store.record_llm_usage(
+            purpose=contextual.PURPOSE,
+            doc_id=doc_id,
+            model=config.model,
+            prompt_tokens=usage.get("prompt_tokens", 0),
+            completion_tokens=usage.get("completion_tokens", 0),
+            cached_tokens=usage.get("cached_tokens", 0),
+        )
+        chunk["context"] = context
+        done += 1
+        report(progress=2 + int(96 * done / total))
+
+    # Small batches bound the work lost when one call fails; finished chunks
+    # are already in SQLite, so a retry skips them.
+    for start in range(0, total, contextual.CONCURRENCY):
+        await asyncio.gather(*(one(chunk) for chunk in pending[start : start + contextual.CONCURRENCY]))
 
 
 # --- reindex / unindex ------------------------------------------------------
@@ -212,6 +356,7 @@ HANDLERS = {
     "index": handle_index,
     "reindex": handle_reindex,
     "unindex": handle_unindex,
+    "contextualize": handle_contextualize,
 }
 
 

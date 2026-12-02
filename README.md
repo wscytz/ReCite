@@ -7,6 +7,8 @@
 ## 0.3 版做了什么
 
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
+- **上下文检索（Phase 3 起步）**：可选地在索引阶段为每个片段生成一段背景摘要，与正文分开存储；摘要只进入全文索引与向量，不会进入回答提示词。摘要按「文档 + 片段文本哈希」缓存，重解析后文本未变的片段直接复用；前端「API 设置」里能看到就绪比例与提供方回报的缓存命中率。
+- **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
 - **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
 - **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
@@ -154,7 +156,7 @@
 | --- | --- |
 | 后端控制面 | Python 3.14、FastAPI 0.165、Uvicorn、SQLite（WAL）、PyMuPDF |
 | 后台 Worker | 独立进程 + 每批次一次性子进程；Docling 2.155（版面模型）、LanceDB 0.42 |
-| 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25 |
+| 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25；可选上下文索引前缀与外部 rerank |
 | 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
 | 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
 | 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
@@ -179,12 +181,14 @@ justasimple-reader/
 │   └── app/
 │       ├── main.py             # API、SSE 问答、标注、静态资源与 CSP
 │       ├── worker.py           # 监督进程 + 一次性批次子进程
-│       ├── handlers.py         # parse / index / reindex / unindex
+│       ├── handlers.py         # parse / index / reindex / unindex / contextualize
 │       ├── jobs.py             # 持久化任务队列（租约、检查点、重试）
 │       ├── db.py               # SQLite（WAL）与版本化迁移
 │       ├── store.py            # 文档、分块、标注、旧版 JSON 导入
 │       ├── index.py            # LanceDB 全文 / 混合检索
-│       ├── retrieval.py        # 索引优先、BM25 兜底
+│       ├── retrieval.py        # 索引优先、BM25 兜底、可选重排
+│       ├── contextual.py       # 上下文检索摘要生成与文本哈希缓存
+│       ├── rerank.py           # 可选 Jina / Cohere 兼容重排
 │       ├── embeddings.py       # 可选的向量化
 │       ├── tutor.py            # 苏格拉底状态机与控制行剥离
 │       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
@@ -272,6 +276,17 @@ EMBEDDING_MODEL=
 EMBEDDING_BASE_URL=          # 默认沿用 OPENAI_BASE_URL
 EMBEDDING_API_KEY=           # 默认沿用 OPENAI_API_KEY
 
+# 上下文检索（Phase 3）：索引阶段为每个片段生成背景摘要。
+# 关闭时完全不产生模型调用；开启后由 Worker 使用上面的 OPENAI_*，
+# 并优先使用 OPENAI_LIGHT_MODEL。大文档按 4.8 万字符窗口截取。
+CONTEXTUAL_RETRIEVAL=0
+CONTEXTUAL_MAX_CHUNKS=2000
+
+# 可选重排：Jina / Cohere 兼容的 /rerank 接口。两项都填才启用。
+RERANK_BASE_URL=             # 例：https://api.jina.ai/v1
+RERANK_API_KEY=
+RERANK_MODEL=                # 例：jina-reranker-v3
+
 # PDF 解析通道：auto（装了 Docling 就用）/ docling / pymupdf
 PDF_PARSER=auto
 # 公式转 LaTeX：默认关闭（额外 ~600MB 模型，实测慢约 12 倍）
@@ -307,13 +322,16 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/health` | 健康检查 |
-| `GET /api/status` | Worker 心跳、排队任务数、嵌入与解析器状态 |
+| `GET /api/status` | Worker 心跳、排队任务数、嵌入、解析器、上下文检索与重排状态 |
 | `GET /api/documents` | 资料列表（含 `format`、`status`、`error`、`index_state`） |
 | `POST /api/documents` | 上传 PDF / EPUB（multipart：`file`、`kind`），立即返回 `queued` 元数据 |
 | `GET /api/documents/{doc_id}` | 元数据 + EPUB 目录（`toc`） |
 | `GET /api/documents/{doc_id}/file` | 原始文件 |
 | `GET /api/chunks/{chunk_id}` | 单个文本片段（含 bboxes 与 W3C selectors） |
 | `POST /api/documents/{doc_id}/reparse` | 重新排队解析（202） |
+| `POST /api/documents/{doc_id}/contextualize` | 为单份资料排队生成检索上下文（202；未配置时 409） |
+| `POST /api/contextual/run` | 为所有缺少上下文的资料排队（202；未配置时 409） |
+| `GET /api/contextual/stats` | 上下文就绪比例、片段覆盖、token 用量与缓存命中率 |
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
 | `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
@@ -357,7 +375,9 @@ data: {"type":"done"}
 
 - 全文索引使用 LanceDB 原生索引与 ICU 分词；查询里的引号、括号、`+`、反斜杠等符号会先被清洗为普通文本。
 - 配置 `EMBEDDING_MODEL` 后，解析完成会顺带写入向量，检索升级为混合 + RRF；更换模型（名称或维度变化）会使旧向量作废并自动重建。
-- LanceDB 不可用、索引未就绪或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种分块结构。
+- 开启 `CONTEXTUAL_RETRIEVAL=1` 后，每个片段会多一段 60–120 字的背景摘要。摘要进入全文索引与向量，但回答提示词只使用原始片段文字；摘要生成失败时退回「第 N 页 · 章节」式元数据。
+- 配置 `RERANK_BASE_URL` 与 `RERANK_MODEL` 后，先取 Top-30 候选交给重排器，再取 Top-6；重排调用失败、超时或返回空结果时保持原召回顺序，不影响回答。
+- LanceDB 不可用、索引未就绪或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种分块结构，并且都会使用上下文摘要与章节标题。
 
 ## 安全说明
 
@@ -372,7 +392,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签。
 
 ## 已知边界
 
@@ -384,6 +404,9 @@ data: {"type":"done"}
 - 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。
 - 交互实验与图表一样依赖模型遵循围栏协议；模型未按要求输出时，内容退回普通代码块显示。
 - 声明式组件只接受约定的三种 JSON schema；模型输出不合法时回退到原始 JSON 与错误信息。统计图是静态数据快照，不提供缩放、联动或导出。
+- 上下文摘要由 Worker 使用后端 `.env` 的模型配置生成，不会读取浏览器里的 API 设置，也不把 Key 写入任务载荷或数据库。摘要属于生成内容，可能出错；它只影响召回，不会作为回答依据展示给模型。
+- 上下文检索默认关闭；大文档按 4.8 万字符窗口生成，单份资料默认最多 2000 个片段。开启前请估算模型费用，`GET /api/contextual/stats` 只统计提供方回报的 token 与缓存 token，不做估算。
+- 重排器是可选外部服务；未配置时不产生任何重排请求，配置后只发送问题与候选片段文本，不发送本地路径或 API Key（Key 只放在请求头）。
 - 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
 - 学习统计是全库口径；复习队列与准备度跟随所选牌组。删除牌组前必须先移走或删除其中的卡片。
 - MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
@@ -420,4 +443,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。后续按路线图推进：Zotero / Anki 桥接（Obsidian 需另行确认）、FSRS 个性化参数优化器与更完整的学习看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索与可选重排已落地为可开关的索引增强；后续按路线图推进：播客概览、React Flow 空间白板、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。

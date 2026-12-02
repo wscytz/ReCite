@@ -234,7 +234,32 @@ async def complete(
     messages: list[dict[str, Any]],
     *,
     max_tokens: int | None = None,
+    temperature: float | None = None,
 ) -> str:
+    text, _usage = await complete_with_usage(
+        config,
+        messages,
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
+    return text
+
+
+async def complete_with_usage(
+    config: LlmConfig,
+    messages: list[dict[str, Any]],
+    *,
+    max_tokens: int | None = None,
+    temperature: float | None = None,
+) -> tuple[str, dict[str, int]]:
+    """One non-streaming call plus the provider's own token accounting.
+
+    ``cached_tokens`` is whatever the provider reports (OpenAI automatic
+    prompt caching, Anthropic cache reads, or a gateway's equivalent). It is
+    never inferred from the request, so a provider that does not cache
+    simply reports zero.
+    """
+
     response = await litellm.acompletion(
         model=openai_compatible_model(config.model),
         api_base=config.base_url,
@@ -244,8 +269,47 @@ async def complete(
         max_retries=0,
         num_retries=0,
         **({"max_tokens": max_tokens} if max_tokens else {}),
+        **({"temperature": temperature} if temperature is not None else {}),
     )
-    return (response.choices[0].message.content or "").strip()
+    text = (response.choices[0].message.content or "").strip()
+    return text, _usage_dict(getattr(response, "usage", None))
+
+
+def _usage_dict(usage: Any) -> dict[str, int]:
+    if usage is None:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+
+    def value(name: str) -> int:
+        if isinstance(usage, dict):
+            raw = usage.get(name)
+        else:
+            raw = getattr(usage, name, None)
+        try:
+            return max(0, int(raw or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    cached = value("cached_tokens")
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(usage, "prompt_tokens_details", None)
+    if details is not None:
+        if isinstance(details, dict):
+            cached = max(cached, int(details.get("cached_tokens") or 0))
+        else:
+            cached = max(cached, _value_from_object(details, "cached_tokens"))
+    # Anthropic-shaped gateways expose cache reads separately.
+    cached = max(cached, value("cache_read_input_tokens"))
+    return {
+        "prompt_tokens": value("prompt_tokens"),
+        "completion_tokens": value("completion_tokens"),
+        "cached_tokens": cached,
+    }
+
+
+def _value_from_object(obj: Any, name: str) -> int:
+    try:
+        return max(0, int(getattr(obj, name, 0) or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def openai_compatible_model(name: str) -> str:
@@ -317,6 +381,7 @@ __all__ = [
     "build_messages",
     "build_repair_messages",
     "complete",
+    "complete_with_usage",
     "openai_compatible_model",
     "resolve_light_config",
     "resolve_llm_config",

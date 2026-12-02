@@ -20,6 +20,17 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("PDF_PARSER", "pymupdf")
     monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
     monkeypatch.delenv("OPENAI_LIGHT_MODEL", raising=False)
+    for name in (
+        "CONTEXTUAL_RETRIEVAL",
+        "CONTEXTUAL_MAX_CHUNKS",
+        "RERANK_BASE_URL",
+        "RERANK_MODEL",
+        "RERANK_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()
     retrieval.clear_cache()
     yield data

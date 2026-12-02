@@ -51,6 +51,10 @@ _META_FIELDS = (
     "error",
     "parser",
     "index_state",
+    "context_state",
+    "context_model",
+    "context_error",
+    "context_updated_at",
 )
 
 _DOC_ID_RE = re.compile(r"^[a-f0-9]{12}$")
@@ -243,7 +247,20 @@ def update_document(doc_id: str, **fields: Any) -> None:
     columns = {
         key: value
         for key, value in fields.items()
-        if key in ("name", "kind", "format", "status", "error", "parser", "index_state")
+        if key
+        in (
+            "name",
+            "kind",
+            "format",
+            "status",
+            "error",
+            "parser",
+            "index_state",
+            "context_state",
+            "context_model",
+            "context_error",
+            "context_updated_at",
+        )
     }
     if not columns:
         return
@@ -297,6 +314,7 @@ def replace_chunks_from(doc_id: str, start_page: int) -> None:
 
     with db.transaction() as connection:
         connection.execute("DELETE FROM chunks WHERE doc_id = ? AND page >= ?", (doc_id, max(1, start_page)))
+        _mark_context_stale_in(connection, doc_id)
 
 
 def replace_page(doc_id: str, page: int, chunks: list[dict[str, Any]]) -> None:
@@ -305,6 +323,15 @@ def replace_page(doc_id: str, page: int, chunks: list[dict[str, Any]]) -> None:
     with db.transaction() as connection:
         connection.execute("DELETE FROM chunks WHERE doc_id = ? AND page = ?", (doc_id, page))
         _insert_chunks(connection, doc_id, chunks)
+        _mark_context_stale_in(connection, doc_id)
+
+
+def _mark_context_stale_in(connection: Any, doc_id: str) -> None:
+    connection.execute(
+        "UPDATE documents SET context_state = 'none', context_error = NULL,"
+        " context_updated_at = ? WHERE id = ? AND context_state != 'none'",
+        (db.utcnow(), doc_id),
+    )
 
 
 def delete_document(doc_id: str) -> None:
@@ -402,6 +429,141 @@ def document_revision(doc_id: str) -> int:
     if row is None:
         raise DocumentNotFound(doc_id)
     return int(row["revision"])
+
+
+# --- contextual retrieval --------------------------------------------------
+
+CONTEXT_STATES = ("none", "queued", "generating", "ready", "failed")
+
+
+def set_context_state(
+    doc_id: str,
+    state: str,
+    *,
+    model: str | None = None,
+    error: str | None = None,
+) -> None:
+    if state not in CONTEXT_STATES:
+        raise ValueError(f"invalid context state: {state!r}")
+    with db.transaction() as connection:
+        connection.execute(
+            "UPDATE documents SET context_state = ?, context_model = ?, context_error = ?,"
+            " context_updated_at = ? WHERE id = ?",
+            (state, model, error, db.utcnow(), doc_id),
+        )
+
+
+def save_chunk_context(doc_id: str, chunk_id: str, context: str) -> bool:
+    with db.transaction() as connection:
+        cursor = connection.execute(
+            "UPDATE chunks SET context = ? WHERE doc_id = ? AND id = ?",
+            (context, doc_id, chunk_id),
+        )
+    return cursor.rowcount > 0
+
+
+def load_context_cache(doc_id: str, text_hashes: list[str]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    unique = list(dict.fromkeys(text_hashes))
+    if not unique:
+        return found
+    with db.connect() as connection:
+        for start in range(0, len(unique), _QUERY_BATCH):
+            batch = unique[start : start + _QUERY_BATCH]
+            placeholders = ", ".join("?" for _ in batch)
+            rows = connection.execute(
+                "SELECT text_hash, context, model FROM chunk_context_cache"
+                f" WHERE doc_id = ? AND text_hash IN ({placeholders})",
+                (doc_id, *batch),
+            ).fetchall()
+            for row in rows:
+                found[str(row["text_hash"])] = {
+                    "context": str(row["context"]),
+                    "model": row["model"],
+                }
+    return found
+
+
+def save_context_cache(doc_id: str, text_hash: str, context: str, model: str) -> None:
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO chunk_context_cache (doc_id, text_hash, context, model, created_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(doc_id, text_hash) DO UPDATE SET context = excluded.context,"
+            " model = excluded.model, created_at = excluded.created_at",
+            (doc_id, text_hash, context, model, db.utcnow()),
+        )
+
+
+def record_llm_usage(
+    *,
+    purpose: str,
+    doc_id: str | None,
+    model: str,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cached_tokens: int = 0,
+) -> None:
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO llm_usage"
+            " (purpose, doc_id, model, prompt_tokens, completion_tokens, cached_tokens, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                purpose,
+                doc_id,
+                model,
+                max(0, int(prompt_tokens)),
+                max(0, int(completion_tokens)),
+                max(0, int(cached_tokens)),
+                db.utcnow(),
+            ),
+        )
+
+
+def llm_usage_summary(purpose: str) -> dict[str, int | float]:
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,"
+            " COALESCE(SUM(completion_tokens), 0) AS completion_tokens,"
+            " COALESCE(SUM(cached_tokens), 0) AS cached_tokens"
+            " FROM llm_usage WHERE purpose = ?",
+            (purpose,),
+        ).fetchone()
+    prompt = int(row["prompt_tokens"])
+    cached = int(row["cached_tokens"])
+    return {
+        "requests": int(row["requests"]),
+        "prompt_tokens": prompt,
+        "completion_tokens": int(row["completion_tokens"]),
+        "cached_tokens": cached,
+        "cache_read_ratio": round(cached / prompt, 4) if prompt else 0.0,
+    }
+
+
+def context_totals() -> dict[str, Any]:
+    with db.connect() as connection:
+        documents = connection.execute(
+            "SELECT context_state, COUNT(*) AS count FROM documents"
+            " WHERE status = 'ready' GROUP BY context_state"
+        ).fetchall()
+        chunks = connection.execute(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(context != ''), 0) AS with_context FROM chunks"
+        ).fetchone()
+    states = {state: 0 for state in CONTEXT_STATES}
+    for row in documents:
+        state = str(row["context_state"])
+        if state not in states:
+            state = "none"
+        states[state] += int(row["count"])
+    return {
+        "documents": {"total": sum(states.values()), **states},
+        "chunks": {
+            "total": int(chunks["total"]),
+            "with_context": int(chunks["with_context"]),
+        },
+    }
+
 
 
 def load_document_safe(doc_id: str) -> dict[str, Any] | None:
@@ -562,6 +724,8 @@ def _chunk_from_row(row: Any) -> dict[str, Any]:
         chunk["cfi"] = str(row["cfi"])
     if row["heading"]:
         chunk["heading"] = str(row["heading"])
+    if row["context"]:
+        chunk["context"] = str(row["context"])
     return chunk
 
 

@@ -4,6 +4,7 @@ export type MaterialKind = 'textbook' | 'reference'
 export type DocumentFormat = 'pdf' | 'epub'
 export type DocumentStatus = 'queued' | 'parsing' | 'indexing' | 'ready' | 'failed'
 export type IndexState = 'none' | 'fts' | 'vector'
+export type ContextState = 'none' | 'queued' | 'generating' | 'ready' | 'failed'
 
 export interface Chunk {
   id: string
@@ -31,6 +32,10 @@ export interface DocumentMeta {
   error: string | null
   parser: string | null
   index_state: IndexState
+  context_state?: ContextState
+  context_model?: string | null
+  context_error?: string | null
+  context_updated_at?: string | null
 }
 
 export interface TocEntry {
@@ -44,11 +49,50 @@ export interface DocumentDetail {
   toc: TocEntry[]
 }
 
+export interface ContextualSettings {
+  enabled: boolean
+  available: boolean
+  reason: string | null
+  model: string | null
+  max_doc_chars: number
+  max_chunks: number
+}
+
+export interface RerankStatus {
+  available: boolean
+  model: string | null
+  host: string | null
+  reason: string | null
+}
+
+export interface ContextualStats extends ContextualSettings {
+  documents: {
+    total: number
+    none: number
+    queued: number
+    generating: number
+    ready: number
+    failed: number
+  }
+  chunks: { total: number; with_context: number }
+  usage: {
+    requests: number
+    prompt_tokens: number
+    completion_tokens: number
+    cached_tokens: number
+    cache_read_ratio: number
+  }
+  rerank: RerankStatus
+  pending_jobs: number
+}
+
 export interface ServerStatus {
   worker_alive: boolean
   pending_jobs: number
   embedding: { configured: boolean; model: string | null; indexed_documents: number }
   parser: { pdf: string; docling: boolean }
+  contextual: ContextualSettings
+  rerank: RerankStatus
 }
 
 export interface TextQuoteSelector {

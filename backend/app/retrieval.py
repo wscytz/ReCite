@@ -18,11 +18,12 @@ from typing import Any
 import jieba
 from rank_bm25 import BM25Okapi
 
-from . import embeddings, index, store
+from . import embeddings, index, rerank, store
 
 jieba.setLogLevel(logging.ERROR)
 
 TOP_K = 6
+RERANK_CANDIDATES = 30
 _CACHE_LIMIT = 6
 _cache: OrderedDict[str, "_IndexEntry"] = OrderedDict()
 _cache_lock = RLock()
@@ -44,16 +45,52 @@ async def retrieve_top_chunks(
     if not normalized_ids:
         return []
 
+    rerank_config = rerank.settings()
+    # A reranker needs a wider net than the final answer: recall first, then
+    # precision. Without one, ask the index for exactly what the prompt needs.
+    candidate_k = min(RERANK_CANDIDATES, max(top_k * 5, top_k)) if rerank_config is not None else top_k
+
     documents = [store.load_document(doc_id) for doc_id in normalized_ids]
     found: list[dict[str, Any]] | None = None
     try:
-        found = await _from_index(documents, question, top_k)
+        found = await _from_index(documents, question, candidate_k)
     except Exception as exc:  # the index is a cache; never let it break a question
         logger.warning("Search index unavailable, falling back to BM25: %s", exc.__class__.__name__)
 
     if found is None:
-        found = retrieve_top_chunks_bm25(normalized_ids, question, top_k)
-    return found
+        found = retrieve_top_chunks_bm25(normalized_ids, question, candidate_k)
+    return await _maybe_rerank(question, found, top_k, rerank_config)
+
+
+async def _maybe_rerank(
+    question: str,
+    found: list[dict[str, Any]],
+    top_k: int,
+    config: rerank.RerankConfig | None,
+) -> list[dict[str, Any]]:
+    if config is None or not found:
+        return found[:top_k]
+
+    try:
+        order = await rerank.rerank(
+            question,
+            [index.index_text(chunk) for chunk in found],
+            top_n=top_k,
+            config=config,
+        )
+    except Exception as exc:
+        # A reranker is an optimization, not a dependency.
+        logger.warning("Reranker unavailable, using the recall order: %s", exc.__class__.__name__)
+        return found[:top_k]
+
+    if not order:
+        return found[:top_k]
+
+    selected = [found[position] for position in order if 0 <= position < len(found)]
+    if len(selected) < top_k:
+        selected_ids = {str(chunk["id"]) for chunk in selected}
+        selected.extend(chunk for chunk in found if str(chunk["id"]) not in selected_ids)
+    return selected[:top_k]
 
 
 async def _from_index(
@@ -178,7 +215,7 @@ def _get_index(doc_ids: tuple[str, ...]) -> _IndexEntry:
     for doc_id in doc_ids:
         chunks.extend(store.load_chunks(doc_id))
 
-    corpus = [tokenize(str(chunk.get("text", ""))) for chunk in chunks]
+    corpus = [tokenize(index.index_text(chunk)) for chunk in chunks]
     bm25 = BM25Okapi(corpus) if corpus else None
     entry = _IndexEntry(signature=signature, chunks=chunks, bm25=bm25)
 
