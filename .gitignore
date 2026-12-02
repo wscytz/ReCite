@@ -12,6 +12,7 @@ backend/.env
 # Python
 backend/.venv/
 .venv/
+.venv-ocr/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -38,3 +39,6 @@ frontend/coverage/
 
 # Local tool settings
 .claude/settings.local.json
+
+# Optional OCR tool generated sidecars
+*.ocr.json

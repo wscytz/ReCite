@@ -63,6 +63,7 @@ citations → delta* → (error?) → done
 ### 4. PDF 渲染与离线资源
 
 - `pdfjs-dist` worker 必须通过 Vite 从本地包导入（`pdf.worker.min.mjs?url`）；**禁止 CDN**。
+- 扫描版 OCR 是 `tools/ocr/` 下的**可选离线工具**；禁止把 PaddleOCR/PaddlePaddle 导入 FastAPI 运行时或写入主 requirements。OCR 产物是普通可检索 PDF，公式仍走 Snip。
 - CMap、标准字体、WASM、ICC 资源由 `frontend/scripts/copy-pdf-assets.mjs` 复制到 `frontend/public/pdfjs/`，运行时只走本地静态服务。
 - 页面以 `<canvas>` 渲染，高亮层用归一化百分比叠加；缩放后 overlay 必须与 canvas 同步，不能出现坐标漂移。
 - 不要换成 `react-pdf-highlighter` 或引入外部 PDF 查看器。
