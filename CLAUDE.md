@@ -131,6 +131,19 @@ citations → delta* → (error?) → done
 - 模型输出必须自包含：无外部 URL / CDN / 远程图片 / 远程字体，无 localStorage / cookie / parent/top/opener / 表单 / 页面跳转，不依赖 `100vh`；引用角标写在围栏外的正文里。
 - 流式输出时未闭合的 artifact 围栏只显示「交互实验生成中」占位，绝不对半截 HTML 建 iframe。
 
+### 9.6 声明式组件（chart / compare / quiz）
+
+- 只有 ```chart、```compare、```quiz 三种围栏进入声明式渲染；围栏内必须是严格 JSON，禁止 HTML、注释、尾逗号与额外说明。
+- 字段契约：
+  - `chart`：`{"type":"bar|line|pie","title?":"...","x":["..."],"series":[{"name":"...","data":[1,2]}],"yLabel?":"..."}`；bar/line 的 `x` 与每个 `series.data` 等长；pie 只能有一个 series，`x` 是扇区名。
+  - `compare`：`{"title?":"...","columns":["..."],"rows":[["..."]]}`；每行单元格数必须等于 `columns`。
+  - `quiz`：`{"question":"...","options":["..."],"answer":0,"explanation?":"..."}`；`answer` 是正确选项的 0 基下标。
+- 前端用 Zod 严格校验（`strictObject`）；校验失败只能显示「组件数据未通过校验」与原始源码，**禁止**吞掉错误或渲染半成品。
+- 组件由固定 React 组件渲染；禁止把围栏内容当代码执行，禁止 `dangerouslySetInnerHTML`。
+- ECharts 只从 `echarts/core` 按需注册 bar/line/pie 与必要组件，并保持独立懒加载 chunk；禁止把完整 `echarts` 或图表库打进主包。
+- 围栏内不出现 `[cN]`；引用角标写在围栏外。
+- 流式输出时未闭合的这些围栏只显示「组件生成中」占位。
+
 ### 10. 苏格拉底导师与复习调度
 
 - 问答有两种模式：`quick`（默认，与旧行为完全一致）与 `socratic`。只有 `socratic` 会读写导师会话。
