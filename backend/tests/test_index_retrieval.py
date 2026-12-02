@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from app import db, index, retrieval, store
+from app import db, embeddings, index, retrieval, store
 
 DOC_A = "aaaaaaaaaaaa"
 DOC_B = "bbbbbbbbbbbb"
@@ -108,6 +108,21 @@ def test_search_before_any_index_raises_unavailable() -> None:
     store.ensure_data_dirs()
     with pytest.raises(index.IndexUnavailable):
         index.current().search("梯度", [DOC_A], top_k=5)
+
+
+def test_embedding_config_needs_a_real_key_for_the_default_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EMBEDDING_MODEL", "embed-test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert embeddings.embedding_config() is None
+
+    monkeypatch.setenv("OPENAI_API_KEY", "local")
+    assert embeddings.embedding_config() is None
+
+    # A local gateway without a key is still usable.
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "http://127.0.0.1:9/v1")
+    config = embeddings.embedding_config()
+    assert config is not None and config.model == "embed-test"
 
 
 def test_hybrid_search_uses_vectors_when_given() -> None:

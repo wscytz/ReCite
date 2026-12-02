@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 import httpx
 
-from .llm import LlmConfig, complete, resolve_llm_config, safe_error_message
+from .llm import LlmConfig, complete, model_config_is_set, resolve_llm_config, safe_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,12 @@ class TtsSettings:
 
 
 def model_configured() -> bool:
-    return bool(os.getenv("OPENAI_API_KEY", "").strip() or os.getenv("OPENAI_BASE_URL", "").strip())
+    return model_config_is_set(
+        body_api_key=None,
+        body_base_url=None,
+        header_api_key=None,
+        header_base_url=None,
+    )
 
 
 def script_config() -> LlmConfig | None:

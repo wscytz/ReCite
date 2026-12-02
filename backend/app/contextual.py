@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .llm import LlmConfig, complete_with_usage, resolve_light_config, resolve_llm_config
+from .llm import LlmConfig, complete_with_usage, model_config_is_set, resolve_light_config, resolve_llm_config
 
 PURPOSE = "contextual"
 MAX_CONTEXT_CHARS = 400
@@ -59,6 +59,7 @@ class ContextualSettings:
             "model": self.config.model if self.config is not None else None,
             "max_doc_chars": MAX_DOC_CHARS,
             "max_chunks": max_chunks(),
+            "auto": auto_enabled(),
         }
 
 
@@ -71,7 +72,12 @@ def settings() -> ContextualSettings:
             reason="未开启上下文检索：在后端 .env 设置 CONTEXTUAL_RETRIEVAL=1。",
             config=None,
         )
-    if not (os.getenv("OPENAI_API_KEY", "").strip() or os.getenv("OPENAI_BASE_URL", "").strip()):
+    if not model_config_is_set(
+        body_api_key=None,
+        body_base_url=None,
+        header_api_key=None,
+        header_base_url=None,
+    ):
         return ContextualSettings(
             enabled=True,
             available=False,
@@ -98,6 +104,17 @@ def max_chunks() -> int:
         return max(1, int(os.getenv("CONTEXTUAL_MAX_CHUNKS", str(DEFAULT_MAX_CHUNKS))))
     except ValueError:
         return DEFAULT_MAX_CHUNKS
+
+
+def auto_enabled() -> bool:
+    """Whether indexing may enqueue contextualization by itself.
+
+    Automatic generation is convenient but can spend many tokens on a large
+    document. ``CONTEXTUAL_AUTO=0`` keeps the feature available for the manual
+    button/API while preventing that surprise.
+    """
+
+    return os.getenv("CONTEXTUAL_AUTO", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
 def text_hash(text: str) -> str:

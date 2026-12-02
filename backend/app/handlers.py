@@ -182,7 +182,11 @@ def handle_index(job: Job, report) -> None:
     # Contextual retrieval is optional and only runs when the worker has its
     # own model configuration. A failed run is not retried here: the user can
     # trigger it explicitly after fixing the cause.
-    if contextual.available() and store.load_document(doc_id).get("context_state") == "none":
+    if (
+        contextual.available()
+        and contextual.auto_enabled()
+        and store.load_document(doc_id).get("context_state") == "none"
+    ):
         enqueue_contextualize(doc_id)
 
 

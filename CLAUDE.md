@@ -73,7 +73,7 @@ citations → delta* → (error?) → done
 - 文本增量使用 `delta`；失败时可以在已输出内容后发 `error`；最后仍必须发 `done`。
 - 禁止改变事件顺序、字段名或把引用映射拆成另一个接口；前端流解析器和 [c1] 角标依赖这个协议。
 - 请求使用 `doc_ids` 表示勾选范围；`doc_id` 仅保留单资料兼容。Snip 使用可选字段 `image_base64`、`page`、`page_text`、`snip_doc_id`。
-- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
+- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。没有 Key 也没有非默认 Base URL 时必须直接返回「未配置模型」，禁止用占位 Key 默认调用云端。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
 - `POST /api/documents` 使用 multipart `file` + `kind`；`kind` 的取值和持久化字段不要改名。上传接口只落盘并入队，立即返回 `status: "queued"` 的元数据，不同步解析。
 
 ### 4. 任务队列与 Worker
@@ -115,7 +115,7 @@ citations → delta* → (error?) → done
 - 裁剪必须来自当前页已渲染的 canvas，输出原始 PNG Base64（不带 `data:` 前缀）；同时提取整页文字。
 - 前端发送 `image_base64`、`page`、`page_text`、`snip_doc_id`、`question`；后端用 OpenAI Vision 的 `image_url` 消息与页面文字一起发给模型。
 - 图片只随请求使用，不写入后端磁盘；不要悄悄改成持久化图片库。
-- Snip 需要视觉模型；错误服务端返回清晰错误，不让前端崩溃。
+- Snip 需要视觉模型；框选提问可单独配置 `OPENAI_VISION_MODEL`，设置后优先于请求里的主模型，未设置时沿用请求/主模型。错误服务端返回清晰错误，不让前端崩溃。
 
 ### 9. Markdown 引用、复制卡片与图表
 
@@ -196,7 +196,7 @@ citations → delta* → (error?) → done
 - 上下文摘要禁止复述原文、禁止回答问题、禁止引入资料外事实；模型输出空串或多余前缀时先清洗，清洗后为空则退回到「第 N 页 · 章节」式元数据上下文。
 - 重排（rerank）可选：只有配置 `RERANK_BASE_URL` + `RERANK_MODEL` 时启用；先召回候选 Top-30，再按重排返回的 0 基下标取 Top-6。重排超时或报错必须回退原顺序，绝不阻断问答。
 - `GET /api/contextual/stats` 的缓存命中率 = `cached_tokens / prompt_tokens`（没有输入 token 时为 0），只统计 `purpose='contextual'` 的调用。
-- 自动触发：`handle_index` 成功后，若功能可用且 `context_state=none`，入队 `contextualize`；上下文就绪后重新入队 `index`。`failed` 不自动重试，由用户显式触发。
+- 自动触发：`handle_index` 成功后，若功能可用、`CONTEXTUAL_AUTO` 未设为 `0` 且 `context_state=none`，入队 `contextualize`；上下文就绪后重新入队 `index`。`CONTEXTUAL_AUTO=0` 只保留手动触发，避免大文档在后台自动消耗大量 token。`failed` 不自动重试，由用户显式触发。
 
 ### 14. 空间白板（Phase 3）
 

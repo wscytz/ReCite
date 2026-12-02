@@ -2,7 +2,9 @@ const CITATION_PREFIX = '#cite-'
 const PARTIAL_CITATION_RE = /\[c[0-9]{0,2}$/i
 
 export function prepareMarkdown(content: string, streaming: boolean): string {
-  let text = content
+  // Some Chinese models emit fullwidth brackets around citations; normalize
+  // them so the badge parser and copy/export paths see the same protocol.
+  let text = content.replace(/［(c[1-6])］/gi, '[$1]')
 
   if (streaming) {
     // Hide an unfinished [c / [c1 token until the closing bracket arrives.

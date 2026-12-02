@@ -317,6 +317,33 @@ def test_contextual_stats_and_run_endpoints(client: TestClient, monkeypatch: pyt
     assert jobs.pending_count() == 0
 
 
+def test_contextual_auto_can_be_disabled_without_disabling_manual_generation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PDF_PARSER", "pymupdf")
+    enable_contextual(monkeypatch)
+    monkeypatch.setenv("CONTEXTUAL_AUTO", "0")
+    calls = fake_generator(monkeypatch)
+
+    uploaded = client.post(
+        "/api/documents",
+        files={"file": ("reader-smoke.pdf", FIXTURE_PDF.read_bytes(), "application/pdf")},
+        data={"kind": "textbook"},
+    )
+    doc_id = uploaded.json()["document"]["id"]
+    worker.main(["--drain"])
+
+    document = next(d for d in client.get("/api/documents").json()["documents"] if d["id"] == doc_id)
+    assert document["status"] == "ready" and document["context_state"] == "none"
+    assert calls == []
+
+    assert client.post(f"/api/documents/{doc_id}/contextualize").json()["queued"] is True
+    worker.main(["--drain"])
+    document = next(d for d in client.get("/api/documents").json()["documents"] if d["id"] == doc_id)
+    assert document["context_state"] == "ready"
+    assert calls
+
+
 def test_contextualize_endpoint_upload_flow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PDF_PARSER", "pymupdf")
     enable_contextual(monkeypatch)

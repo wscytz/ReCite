@@ -13,6 +13,7 @@ import json
 import logging
 import tempfile
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -49,8 +50,10 @@ from .llm import (
     build_messages,
     build_repair_messages,
     complete,
+    model_config_is_set,
     resolve_light_config,
     resolve_llm_config,
+    resolve_vision_model,
     safe_error_message,
     stream_completion,
 )
@@ -732,6 +735,17 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
 
     snip_context = _resolve_snip_context(body, all_documents)
 
+    if not model_config_is_set(
+        body_api_key=body.api_key,
+        body_base_url=body.base_url,
+        header_api_key=request.headers.get("x-api-key"),
+        header_base_url=request.headers.get("x-base-url"),
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="未配置模型：请在 backend/.env 设置 OPENAI_API_KEY / OPENAI_BASE_URL，或在「API 设置」中填写。",
+        )
+
     config = resolve_llm_config(
         body_api_key=body.api_key,
         body_base_url=body.base_url,
@@ -744,6 +758,16 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
         raise HTTPException(
             status_code=400,
             detail="Base URL 必须是完整的 http:// 或 https:// 地址。",
+        )
+
+    if snip_context is not None:
+        config = replace(
+            config,
+            model=resolve_vision_model(
+                config,
+                body_model=body.model,
+                header_model=request.headers.get("x-model"),
+            ),
         )
 
     messages = build_messages(body.question, list(citations.items()), snip_context)
@@ -1013,6 +1037,17 @@ class DiagramRepairRequest(BaseModel):
 @app.post("/api/diagrams/repair")
 async def repair_diagram(body: DiagramRepairRequest, request: Request) -> dict[str, Any]:
     """One repair attempt by the cheap tier. The caller falls back to the source."""
+
+    if not model_config_is_set(
+        body_api_key=body.api_key,
+        body_base_url=body.base_url,
+        header_api_key=request.headers.get("x-api-key"),
+        header_base_url=request.headers.get("x-base-url"),
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="未配置模型：请在 backend/.env 设置 OPENAI_API_KEY / OPENAI_BASE_URL，或在「API 设置」中填写。",
+        )
 
     main_config = resolve_llm_config(
         body_api_key=body.api_key,

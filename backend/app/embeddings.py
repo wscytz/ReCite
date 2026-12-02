@@ -39,8 +39,11 @@ def embedding_config() -> EmbeddingConfig | None:
     if not model:
         return None
     base_url = _first(os.getenv("EMBEDDING_BASE_URL"), os.getenv("OPENAI_BASE_URL")) or DEFAULT_BASE_URL
-    api_key = _first(os.getenv("EMBEDDING_API_KEY"), os.getenv("OPENAI_API_KEY")) or "local"
-    return EmbeddingConfig(base_url=base_url.rstrip("/"), api_key=api_key, model=model)
+    api_key = _first(os.getenv("EMBEDDING_API_KEY"), os.getenv("OPENAI_API_KEY"))
+    # Do not send local text to the default cloud endpoint with no real key.
+    if (not api_key or api_key == "local") and base_url.rstrip("/") == DEFAULT_BASE_URL:
+        return None
+    return EmbeddingConfig(base_url=base_url.rstrip("/"), api_key=api_key or "local", model=model)
 
 
 async def embed_texts(config: EmbeddingConfig, texts: list[str]) -> list[list[float]]:

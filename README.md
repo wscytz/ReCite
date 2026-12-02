@@ -295,7 +295,7 @@ PORT=8001 ./start.sh      # 自定义端口
 | 通义千问兼容模式 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
 | Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` |
 
-> 框选提问需要模型支持 `image_url` 视觉输入；普通文本问答无此限制。
+> 框选提问需要模型支持 `image_url` 视觉输入；普通文本问答无此限制。可用 `OPENAI_VISION_MODEL` 单独指定更便宜的视觉模型，主模型保持不变。
 
 后端 `.env` 可提供的默认值（前端填写优先）：
 
@@ -304,6 +304,7 @@ OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
 OPENAI_LIGHT_MODEL=
+OPENAI_VISION_MODEL=         # 框选提问的视觉模型；留空沿用 OPENAI_MODEL
 
 # 可选：向量化。不配置就是纯全文检索，不会产生任何向量调用。
 EMBEDDING_MODEL=
@@ -315,6 +316,8 @@ EMBEDDING_API_KEY=           # 默认沿用 OPENAI_API_KEY
 # 并优先使用 OPENAI_LIGHT_MODEL。大文档按 4.8 万字符窗口截取。
 CONTEXTUAL_RETRIEVAL=0
 CONTEXTUAL_MAX_CHUNKS=2000
+# 设为 0 时只保留手动生成，避免索引完成后自动消耗大量 token。
+CONTEXTUAL_AUTO=1
 
 # 可选重排：Jina / Cohere 兼容的 /rerank 接口。两项都填才启用。
 RERANK_BASE_URL=             # 例：https://api.jina.ai/v1

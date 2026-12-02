@@ -23,6 +23,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     for name in (
         "CONTEXTUAL_RETRIEVAL",
         "CONTEXTUAL_MAX_CHUNKS",
+        "CONTEXTUAL_AUTO",
         "RERANK_BASE_URL",
         "RERANK_MODEL",
         "RERANK_API_KEY",
@@ -35,6 +36,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
         "OPENAI_MODEL",
+        "OPENAI_VISION_MODEL",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()

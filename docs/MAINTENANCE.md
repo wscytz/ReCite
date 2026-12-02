@@ -23,7 +23,7 @@
 | 牌组 | `default` 不可删；删除前必须没有卡片；复习队列按 `deck_id` 过滤；学习统计是全库口径。 |
 | 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；APKG 只导出文本、GUID 固定为 card id、不迁移调度状态；接口只读。 |
 | MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
-| 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。 |
+| 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。`CONTEXTUAL_AUTO=0` 时只允许手动生成，避免索引后自动消耗 token。 |
 | 重排 | 只在 `RERANK_BASE_URL` + `RERANK_MODEL` 都配置时启用；先召回 Top-30 再取 Top-6；超时/报错必须回退原顺序。 |
 | 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
 | 双人播客 | 脚本 JSON + OpenAI 兼容 TTS + ffmpeg；每条台词独立合成，轮换间 400ms 静音，时间轴毫秒级；音频是可重建产物，删除播客必须删音频。 |
@@ -164,7 +164,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 12. **APKG 导入后没有复习进度**：APKG 只带卡片文本，FSRS 状态不迁移，Anki 会按新卡安排；重复导入不会重复建卡，因为 GUID 固定为 card id。
 13. **卡片「跳到原文」无效**：确认卡片来源带 `chunk_id`、资料仍在库中；`GET /api/chunks/{id}` 应返回 200。没有来源片段的卡片不会显示这个按钮。
 14. **删除牌组被拒绝**：牌组里还有卡片；先在收件箱把卡片移到别的牌组或删除。默认牌组永远不能删。
-15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 已设置；改完要重启 API 与 Worker。前端「API 设置」里的模型不会用于后台索引。
+15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 已设置；改完要重启 API 与 Worker。`CONTEXTUAL_AUTO=0` 只关闭索引后的自动生成，手动点「生成缺失的上下文」仍可用。
 16. **上下文生成卡在某份资料**：`GET /api/documents/{id}` 的 `context_state` 会显示 `queued` / `generating`；失败看 `context_error`。重解析会把状态重置为 `none`，未变文本会从 `chunk_context_cache` 复用。单份资料超过 `CONTEXTUAL_MAX_CHUNKS` 会直接失败，调大上限或拆分资料。
 17. **回答里出现了摘要内容 / 检索变慢**：摘要只应该在 `chunks.context` 与索引里，`llm.build_messages` 只用 `text`；若回答出现摘要，先查是否有人把 `context` 拼进了 `text`。检索变慢时检查 `RERANK_BASE_URL` 是否不可达；正常应回退且不报错。
 18. **白板保存失败（422）**：后端会拒绝空文本节点、重复节点 id、指向不存在节点的连线、超过 200/400 上限或非有限坐标。检查浏览器控制台的请求体与 `detail`，不要放宽校验来掩盖前端 bug。
@@ -174,6 +174,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
 23. **doctor.sh 报告配置不一致**：按输出修 `backend/.env`。常见原因是开关已开但缺 `OPENAI_*`、`RERANK_*` 只配了一半、或 `TTS_MODEL` 已配但本机缺 ffmpeg。改完重启 API 与 Worker；`./doctor.sh --strict` 会把所有回退态也判为失败，适合上线前检查。
 24. **普通 PDF 高亮框过大 / 连带下方 Listing**：根因是 `get_text("blocks")` 的块级外包矩形，且同一个 block 被拆成多个 chunk 时共享整块 bbox；代码/Listing 块也可能被并入相邻段落。真实样本：`Chen2026-MetamoDecode.pdf` 第 2 页右栏的段落尾句与 Listing 1 在同一个 chunk，首个 bbox 覆盖整个段落块。扫描 OCR 因为每行独立，反而没有这个问题。最小修复方向是保持现有分块粒度，把坐标下沉到 `get_text("dict")` 的 lines 级矩形并按行组/同栏连续行合并；不要在未验证前改分块或调 BM25。
+25. **聊天返回「未配置模型」**：后端没有 `OPENAI_API_KEY`，且 `OPENAI_BASE_URL` 为空或仍是默认 OpenAI 地址。这是刻意的隐私保护：不再用占位 Key 把本地资料发到云端。配置 `backend/.env`，或在「API 设置」里填 Base URL / Key；本地无 Key 网关只需填非默认 Base URL。框选提问可用 `OPENAI_VISION_MODEL` 单独指定视觉模型；向量检索同样需要真实 Key 或非默认 Base URL。
 
 ## 不要在没有迁移方案时动的东西
 

@@ -57,7 +57,7 @@ def snapshot() -> dict[str, Any]:
     warnings: list[str] = []
 
     if ctx_enabled:
-        enabled.append("上下文检索")
+        enabled.append("上下文检索" if ctx["auto"] else "上下文检索（仅手动）")
     elif ctx_flag and _flag(ctx_flag):
         issues.append("上下文检索已开启但不可用：" + str(ctx["reason"] or "原因未知"))
     else:
@@ -89,6 +89,7 @@ def snapshot() -> dict[str, Any]:
         "env_path": str(env_path),
         "env_exists": env_path.is_file(),
         "model_configured": podcast.model_configured(),
+        "vision_model": os.getenv("OPENAI_VISION_MODEL", "").strip() or None,
         "python": sys.version.split()[0],
         "ffmpeg": ffmpeg,
         "ffprobe": ffprobe,
@@ -100,6 +101,7 @@ def snapshot() -> dict[str, Any]:
             "model": ctx_model,
             "max_doc_chars": ctx["max_doc_chars"],
             "max_chunks": ctx["max_chunks"],
+            "auto": bool(ctx["auto"]),
         },
         "rerank": {
             "base_url": rr_base,
@@ -130,6 +132,7 @@ def render(info: dict[str, Any]) -> str:
         f"数据目录: {info['data_dir']}",
         f".env: {info['env_path']}（{'存在' if info['env_exists'] else '不存在，使用进程环境与默认值'}）",
         f"后端模型配置: {'已设置' if info['model_configured'] else '未设置'}（不打印 Key）",
+        f"视觉模型: {info['vision_model'] or ('沿用主模型' if info['model_configured'] else '未配置')}（框选提问）",
         f"Python: {info['python']}",
         f"ffmpeg: {info['ffmpeg'] or '未找到'}",
         f"ffprobe: {info['ffprobe'] or '未找到'}",
@@ -147,6 +150,7 @@ def render(info: dict[str, Any]) -> str:
     if ctx["available"]:
         lines.append(f"模型: {ctx['model'] or '默认模型'}")
         lines.append(f"限制: 单文档约 {ctx['max_doc_chars']} 字符 / 最多 {ctx['max_chunks']} 个片段")
+        lines.append("自动触发: " + ("开启（索引完成后入队）" if ctx["auto"] else "关闭（仅手动生成）"))
         lines.append("效果: 索引含背景摘要；回答提示词仍只使用原始片段。")
         lines.append("用量: GET /api/contextual/stats（prompt / cached tokens 与 cache_read_ratio）")
     else:

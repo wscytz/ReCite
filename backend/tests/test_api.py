@@ -13,6 +13,9 @@ import app.main as main_module
 from app import handlers, jobs, store, worker
 
 FIXTURE_PDF = Path(__file__).parent / "fixtures" / "reader-smoke.pdf"
+PNG_1X1 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg=="
+)
 
 
 @pytest.fixture()
@@ -131,6 +134,78 @@ def test_chat_reports_model_errors_after_content(client: TestClient, monkeypatch
     )
     assert [event["type"] for event in events] == ["citations", "delta", "error", "done"]
     assert events[2]["message"].startswith("模型调用失败：")
+
+
+def test_chat_without_model_config_is_rejected(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+
+    response = client.post("/api/chat", json={"doc_ids": [document["id"]], "question": "q"})
+    assert response.status_code == 400
+    assert "未配置模型" in response.json()["detail"]
+
+    # The default cloud URL with no key is still "not configured"; calling it
+    # would send local document text to a third party before the 401.
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    response = client.post("/api/chat", json={"doc_ids": [document["id"]], "question": "q"})
+    assert response.status_code == 400
+    assert "未配置模型" in response.json()["detail"]
+
+    # The "local" placeholder is only meaningful with a non-default base URL.
+    monkeypatch.setenv("OPENAI_API_KEY", "local")
+    response = client.post("/api/chat", json={"doc_ids": [document["id"]], "question": "q"})
+    assert response.status_code == 400
+    assert "未配置模型" in response.json()["detail"]
+
+
+def test_model_config_accepts_local_key_with_a_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "local")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:3425/v1")
+    assert main_module.model_config_is_set(
+        body_api_key=None,
+        body_base_url=None,
+        header_api_key=None,
+        header_base_url=None,
+    )
+
+
+def test_snip_uses_the_vision_model_unless_the_request_sets_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "vision-test")
+    seen: list[str] = []
+
+    async def fake_stream(config, messages):
+        seen.append(config.model)
+        yield "ok [c1]"
+
+    monkeypatch.setattr(main_module, "stream_completion", fake_stream)
+    body = {
+        "doc_ids": [document["id"]],
+        "question": "图中是什么？",
+        "base_url": "http://127.0.0.1:9/v1",
+        "image_base64": PNG_1X1,
+        "page": 1,
+        "snip_doc_id": document["id"],
+    }
+    events = sse_events(client, body)
+    assert [event["type"] for event in events] == ["citations", "delta", "done"]
+    assert seen == ["vision-test"]
+
+    # The dedicated backend vision role wins over the browser's chat model.
+    events = sse_events(client, {**body, "model": "request-model"})
+    assert [event["type"] for event in events] == ["citations", "delta", "done"]
+    assert seen == ["vision-test", "vision-test"]
+
+    # Without the backend role, the request's model is used.
+    monkeypatch.delenv("OPENAI_VISION_MODEL")
+    events = sse_events(client, {**body, "model": "request-model"})
+    assert [event["type"] for event in events] == ["citations", "delta", "done"]
+    assert seen[-1] == "request-model"
 
 
 def test_chat_requires_ready_documents_and_a_valid_base_url(client: TestClient) -> None:

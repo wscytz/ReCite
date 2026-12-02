@@ -12,6 +12,11 @@ describe('prepareMarkdown', () => {
     expect(prepareMarkdown('bad [c7]', false)).toBe('bad [c7]')
   })
 
+  it('normalizes fullwidth citation brackets', () => {
+    expect(prepareMarkdown('结论［c3］。', false)).toContain('[c3。](#cite-c3)')
+    expect(prepareMarkdown('依据［C2］，继续。', false)).toContain('[c2，](#cite-c2)')
+  })
+
   it('hides a partial citation while streaming', () => {
     expect(prepareMarkdown('依据[c', true)).toBe('依据')
   })

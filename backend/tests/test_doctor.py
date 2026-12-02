@@ -33,6 +33,16 @@ def test_partial_configuration_is_an_error(monkeypatch: pytest.MonkeyPatch) -> N
     assert doctor.exit_code(info) == 1
 
 
+def test_default_cloud_url_without_key_is_not_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("CONTEXTUAL_RETRIEVAL", "1")
+    info = doctor.snapshot()
+    assert info["model_configured"] is False
+    assert info["contextual"]["available"] is False
+    assert any("上下文检索" in issue for issue in info["issues"])
+    assert doctor.exit_code(info) == 1
+
+
 def test_tts_side_values_without_model_are_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TTS_BASE_URL", "https://tts.test/v1")
     info = doctor.snapshot()
@@ -46,7 +56,9 @@ def test_full_configuration_reports_all_capabilities(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("OPENAI_API_KEY", "super-secret-value")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://model.test/v1")
     monkeypatch.setenv("OPENAI_LIGHT_MODEL", "light-model")
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "vision-model")
     monkeypatch.setenv("CONTEXTUAL_RETRIEVAL", "1")
+    monkeypatch.setenv("CONTEXTUAL_AUTO", "0")
     monkeypatch.setenv("RERANK_BASE_URL", "https://rerank.test/v1")
     monkeypatch.setenv("RERANK_MODEL", "rerank-test")
     monkeypatch.setenv("TTS_MODEL", "tts-test")
@@ -55,11 +67,15 @@ def test_full_configuration_reports_all_capabilities(monkeypatch: pytest.MonkeyP
 
     info = doctor.snapshot()
     assert info["issues"] == []
-    assert set(info["enabled"]) == {"上下文检索", "重排", "双人播客"}
+    assert set(info["enabled"]) == {"上下文检索（仅手动）", "重排", "双人播客"}
     assert info["contextual"]["model"] == "light-model"
+    assert info["contextual"]["auto"] is False
+    assert info["vision_model"] == "vision-model"
     assert info["rerank"]["host"] == "rerank.test"
     assert doctor.exit_code(info, strict=True) == 0
 
     text = doctor.render(info)
     assert "super-secret-value" not in text
     assert "voice-a" in text and "voice-b" in text
+    assert "视觉模型: vision-model" in text
+    assert "自动触发: 关闭" in text
