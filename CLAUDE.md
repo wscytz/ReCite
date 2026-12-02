@@ -14,6 +14,10 @@
 # 最小回归检查：后端 pytest + 依赖一致性 + 前端 typecheck/build
 ./check.sh
 
+# 后台能力自检：上下文检索 / 重排 / 播客 / ffmpeg（只读，不启动服务）
+./doctor.sh
+./doctor.sh --strict
+
 # 仅后端测试
 cd backend && uv run pytest tests -q
 

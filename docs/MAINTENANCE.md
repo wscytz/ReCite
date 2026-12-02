@@ -76,6 +76,7 @@ git reset --hard <good-sha>
 
 大改之后，再手工走一遍（约两分钟）：
 
+- [ ] 先跑 `./doctor.sh`：后台能力状态应与 `backend/.env` 一致；没有「配置不一致」，也没有意外的静默回退。
 - [ ] `./start.sh` 启动，页面顶部没有「解析 Worker 未运行」提示。
 - [ ] 上传 `backend/tests/fixtures/reader-smoke.pdf`，等资料变为可用；问「候鸟迁徙」，回答带 `[c1]`。
 - [ ] 放大到约 150%，点击 `[c1]`：左侧滚到正确页，高亮框与原文段落对齐。
@@ -158,6 +159,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 20. **播客一直排队 / 生成失败**：`GET /api/podcasts/{id}` 的 `status` / `error` 有原因；确认 `TTS_MODEL` 与 `TTS_BASE_URL` / `TTS_API_KEY`、`ffmpeg` / `ffprobe` 都存在。脚本解析失败时先看模型是否只输出了 JSON；服务会先尝试围栏、JSON 截取与 `A：/B：` 行式降级。
 21. **播客字幕与音频不同步**：时间轴来自每条 WAV 的实际帧数，轮换间固定 400ms；如果改了 `PAUSE_MS`，旧播客的时间轴不会自动迁移，需要重新生成。播放器只按 `audio.currentTime` 高亮，不要用 setTimeout 自己数。
 22. **播客音频占用空间**：`backend/data/podcasts/` 是可重建产物，可在停止服务后删除；脚本与时间轴仍在 `app.db`，重新生成即可。备份 zip 不强制包含音频。
+23. **doctor.sh 报告配置不一致**：按输出修 `backend/.env`。常见原因是开关已开但缺 `OPENAI_*`、`RERANK_*` 只配了一半、或 `TTS_MODEL` 已配但本机缺 ffmpeg。改完重启 API 与 Worker；`./doctor.sh --strict` 会把所有回退态也判为失败，适合上线前检查。
 
 ## 不要在没有迁移方案时动的东西
 
@@ -180,6 +182,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 | 目的 | 命令 |
 | --- | --- |
 | 全部自动检查 | `./check.sh` |
+| 后台能力自检 | `./doctor.sh`；严格模式 `./doctor.sh --strict` |
 | 后端测试 | `cd backend && uv run pytest tests -q` |
 | 后端依赖一致性 | `cd backend && uv pip check` |
 | 前端类型检查 | `cd frontend && npm run typecheck` |
