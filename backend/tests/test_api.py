@@ -36,9 +36,13 @@ def drain_queue() -> None:
     worker.main(["--drain"])
 
 
-def sse_events(client: TestClient, body: dict[str, Any]) -> list[dict[str, Any]]:
+def sse_events(
+    client: TestClient,
+    body: dict[str, Any],
+    headers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    with client.stream("POST", "/api/chat", json=body) as response:
+    with client.stream("POST", "/api/chat", json=body, headers=headers) as response:
         assert response.status_code == 200
         for line in response.iter_lines():
             if line.startswith("data: "):
@@ -236,6 +240,31 @@ def test_snip_uses_the_vision_model_only_without_a_request_endpoint(
     )
     assert [event["type"] for event in events] == ["citations", "delta", "done"]
     assert seen[-1] == "request-model"
+
+
+def test_chat_accepts_model_configuration_from_headers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+    seen: list[str] = []
+
+    async def fake_stream(config, messages):
+        seen.append(config.model)
+        yield "ok [c1]"
+
+    monkeypatch.setattr(main_module, "stream_completion", fake_stream)
+    events = sse_events(
+        client,
+        {"doc_ids": [document["id"]], "question": "候鸟"},
+        headers={
+            "X-API-Key": "header-key",
+            "X-Base-URL": "http://127.0.0.1:9/v1",
+            "X-Model": "header-model",
+        },
+    )
+    assert [event["type"] for event in events] == ["citations", "delta", "done"]
+    assert seen == ["header-model"]
 
 
 def test_chat_requires_ready_documents_and_a_valid_base_url(client: TestClient) -> None:

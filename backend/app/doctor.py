@@ -127,7 +127,7 @@ def snapshot() -> dict[str, Any]:
 
 def render(info: dict[str, Any]) -> str:
     vision = (
-        info["vision_model"] or "沿用主模型"
+        info["vision_model"] or "沿用请求/主模型"
         if info["model_configured"]
         else "未配置（缺少模型端点）"
     )
