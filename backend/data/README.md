@@ -3,13 +3,15 @@
 这里不是源代码，也不是唯一真相源。原书 / 论文请保留在你的书库、Zotero 或固定资料目录中。
 
 ```text
-backend/data/docs/<doc_id>/
-├── source.pdf    # 上传时的原始 PDF
-├── meta.json     # 文件名、资料类型、页码、Chunk 数
-└── chunks.json   # 带归一化 bboxes 的检索片段
+backend/data/
+├── app.db                    # SQLite（WAL）：文档、分块、标注、任务、设置
+├── docs/<doc_id>/
+│   └── source.pdf|source.epub
+└── lancedb/                  # 检索索引，可由 app.db 与原始文件重建
 ```
 
-- 安全清空并重新上传即可重建：`rm -rf backend/data/docs/*`（保留 `.gitkeep`）。
-- 升级解析器或修改 Chunk 结构时，优先做向后兼容读取；否则请明确清空缓存并重新导入，不能静默破坏旧 JSON。
-- 绝不提交 `backend/data/docs/` 中的 PDF、用户的原始资料、`.env` 或 API Key。
-- 该目录仅由本地服务使用，根目录 `.gitignore` 已将文档内容排除。
+- 旧版（0.1）的 `docs/<doc_id>/meta.json` + `chunks.json` 会在启动时自动导入一次，旧文件保留不动。
+- 安全清空并重新上传即可重建：先停服务，再删除 `app.db*`、`lancedb/` 与 `docs/` 下的文档目录（保留 `.gitkeep`）。
+- 升级解析器或修改分块结构时，优先做向后兼容读取；否则请明确清空缓存并重新导入，不能静默破坏旧数据。
+- 绝不提交 `backend/data/` 中的原文件、`.env` 或 API Key。
+- 该目录仅由本地服务使用，根目录 `.gitignore` 已将内容排除。

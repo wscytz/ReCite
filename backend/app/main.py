@@ -1,4 +1,9 @@
-"""FastAPI application for the Source-Linked Reader."""
+"""FastAPI application for the Source-Linked Reader (the control plane).
+
+This process only serves: it never parses documents, calls embedding models
+to index, or writes the search index. Those are jobs, and jobs run in the
+worker (see ``app.worker``).
+"""
 
 from __future__ import annotations
 
@@ -7,62 +12,79 @@ import binascii
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import urlparse
+from typing import Any, Literal
+from urllib.parse import quote
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from .ingest import PdfIngestError, extract_chunks
+from . import annotations, db, embeddings, handlers, jobs, parsers, store
 from .llm import (
     SnipContext,
+    base_url_is_valid,
     build_messages,
+    build_repair_messages,
+    complete,
+    resolve_light_config,
     resolve_llm_config,
     safe_error_message,
     stream_completion,
 )
+from .paths import BACKEND_DIR, PROJECT_DIR
 from .retrieval import retrieve_top_chunks
 from .schemas import ChatRequest
-from .store import (
-    DEFAULT_MATERIAL_KIND,
-    MATERIAL_KINDS,
-    DocumentNotFound,
-    ensure_data_dirs,
-    list_documents,
-    load_chunks,
-    load_document,
-    new_doc_id,
-    pdf_path,
-    save_document,
-)
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-PROJECT_DIR = BACKEND_DIR.parent
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
 
 load_dotenv(BACKEND_DIR / ".env")
 
 MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 MAX_SNIP_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_DIAGRAM_SOURCE_CHARS = 20_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MEDIA_TYPES = {"pdf": "application/pdf", "epub": "application/epub+zip"}
 logger = logging.getLogger(__name__)
+
+# The EPUB reader renders book content in a same-origin frame, so the sandbox
+# attribute alone cannot stop scripted books. This policy is what does:
+# no script other than the app's own bundle may run, and nothing may talk to
+# or navigate to another origin.
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
+        "style-src 'self' 'unsafe-inline' blob:",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data: blob:",
+        "media-src 'self' blob:",
+        "connect-src 'self'",
+        "worker-src 'self' blob:",
+        "frame-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'none'",
+    ]
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    ensure_data_dirs()
+    store.ensure_data_dirs()
+    store.import_legacy_documents()
+    _queue_missing_indexes()
     yield
 
 
 app = FastAPI(
     title="Just a Simple Reader",
-    description="Source-linked PDF reader with BM25 retrieval and citation streaming.",
-    version="0.1.0",
+    description="Source-linked reader with a persistent job queue and hybrid retrieval.",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -70,9 +92,20 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+def _queue_missing_indexes() -> None:
+    """Documents with chunks that no search index knows about yet."""
+
+    for document in store.list_documents():
+        if document["status"] == "ready" and document["chunk_count"] > 0 and document["index_state"] == "none":
+            handlers.enqueue_index(document["id"])
+
+
+# --- status -----------------------------------------------------------------
 
 
 @app.get("/api/health")
@@ -80,88 +113,92 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/documents")
-async def get_documents() -> dict[str, list[dict]]:
-    return {"documents": list_documents()}
+@app.get("/api/status")
+async def status() -> dict[str, Any]:
+    embedding = embeddings.describe()
+    try:
+        pdf_parser = parsers.pdf_parser_name()
+    except parsers.ParseError as exc:
+        pdf_parser = f"error: {exc}"
+    documents = store.list_documents()
+    return {
+        "worker_alive": jobs.worker_alive(),
+        "pending_jobs": jobs.pending_count(),
+        "embedding": {**embedding, "indexed_documents": sum(d["index_state"] == "vector" for d in documents)},
+        "parser": {"pdf": pdf_parser, "docling": parsers.docling_pdf.available()},
+    }
+
+
+# --- documents --------------------------------------------------------------
 
 
 @app.post("/api/documents", status_code=201)
 async def create_document(
     file: UploadFile = File(...),
-    kind: str = Form(DEFAULT_MATERIAL_KIND),
+    kind: str = Form(store.DEFAULT_MATERIAL_KIND),
 ) -> dict[str, dict]:
     material_kind = kind.strip().lower()
-    if material_kind not in MATERIAL_KINDS:
+    if material_kind not in store.MATERIAL_KINDS:
         raise HTTPException(status_code=400, detail="资料类型必须是 textbook 或 reference。")
 
-    original_name = Path(file.filename or "document.pdf").name.strip()
+    original_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     if not original_name:
-        original_name = "document.pdf"
+        original_name = "document"
     if len(original_name) > 180:
-        original_name = original_name[:177] + ".pdf"
+        stem, dot, extension = original_name.rpartition(".")
+        original_name = (stem[:170] + dot + extension) if dot and len(extension) <= 8 else original_name[:177]
 
     try:
-        pdf_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
     finally:
         await file.close()
 
-    if not pdf_bytes:
+    if not data:
         raise HTTPException(status_code=400, detail="上传的文件为空。")
-    if len(pdf_bytes) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="PDF 不能超过 60 MB。")
-    if b"%PDF-" not in pdf_bytes[:1024]:
-        raise HTTPException(status_code=400, detail="这不是有效的 PDF 文件。")
-
-    doc_id = new_doc_id()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="文件不能超过 60 MB。")
     try:
-        chunks, page_count = await run_in_threadpool(
-            extract_chunks,
-            pdf_bytes,
-            doc_id,
-            original_name,
-        )
-    except PdfIngestError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    meta = {
-        "id": doc_id,
-        "name": original_name,
-        "kind": material_kind,
-        "pages": page_count,
-        "chunk_count": len(chunks),
-        "size": len(pdf_bytes),
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-    }
+        fmt = store.detect_format(original_name, data)
+    except store.DocumentFormatError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        await run_in_threadpool(
-            save_document,
-            doc_id=doc_id,
-            pdf_bytes=pdf_bytes,
-            meta=meta,
-            chunks=chunks,
+        meta = await run_in_threadpool(
+            store.create_document,
+            source_bytes=data,
+            name=original_name,
+            kind=material_kind,
+            fmt=fmt,
         )
-    except Exception as exc:
-        logger.exception("Could not persist document %s", doc_id)
-        raise HTTPException(status_code=500, detail="保存文档失败，请重试。") from exc
+    except OSError as exc:
+        logger.exception("Could not store the upload")
+        raise HTTPException(status_code=500, detail="保存文件失败，请重试。") from exc
 
+    handlers.enqueue_parse(meta["id"])
     return {"document": meta}
+
+
+@app.get("/api/documents")
+async def get_documents() -> dict[str, list[dict]]:
+    return {"documents": store.list_documents()}
 
 
 @app.get("/api/documents/{doc_id}")
-async def get_document(doc_id: str) -> dict[str, dict]:
+async def get_document(doc_id: str) -> dict[str, Any]:
     try:
-        meta = load_document(doc_id)
-    except DocumentNotFound as exc:
+        meta = store.load_document(doc_id)
+        toc = store.load_toc(doc_id)
+    except store.DocumentNotFound as exc:
         raise HTTPException(status_code=404, detail="文档不存在。") from exc
-    return {"document": meta}
+    return {"document": meta, "toc": toc}
 
 
 @app.get("/api/documents/{doc_id}/file")
 async def get_document_file(doc_id: str) -> FileResponse:
     try:
-        path = pdf_path(doc_id)
-    except DocumentNotFound as exc:
+        meta = store.load_document(doc_id)
+        path = store.source_path(doc_id, meta["format"])
+    except store.DocumentNotFound as exc:
         raise HTTPException(status_code=404, detail="文档不存在。") from exc
 
     if not path.is_file():
@@ -169,9 +206,95 @@ async def get_document_file(doc_id: str) -> FileResponse:
 
     return FileResponse(
         path,
-        media_type="application/pdf",
-        headers={"Cache-Control": "private, max-age=3600"},
+        media_type=MEDIA_TYPES.get(meta["format"], "application/octet-stream"),
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(meta['name'])}",
+        },
     )
+
+
+@app.delete("/api/documents/{doc_id}")
+async def delete_document(doc_id: str) -> Response:
+    try:
+        store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+    try:
+        await run_in_threadpool(store.delete_document, doc_id)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="删除失败，请重试。") from exc
+    handlers.enqueue_unindex(doc_id)
+    return Response(status_code=204)
+
+
+@app.post("/api/documents/{doc_id}/reparse", status_code=202)
+async def reparse_document(doc_id: str) -> dict[str, Any]:
+    try:
+        meta = store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+
+    if meta["status"] in {"queued", "parsing", "indexing"}:
+        raise HTTPException(status_code=409, detail="这份资料正在处理中。")
+    store.update_document(doc_id, status="queued", error=None)
+    handlers.enqueue_parse(doc_id, force=True)
+    return {"document": store.load_document(doc_id)}
+
+
+# --- annotations (W3C Web Annotation Data Model) ----------------------------
+
+
+@app.get("/api/documents/{doc_id}/annotations")
+async def list_annotations(doc_id: str) -> dict[str, list[dict]]:
+    try:
+        return {"annotations": store.list_annotations(doc_id)}
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+
+
+@app.post("/api/documents/{doc_id}/annotations", status_code=201)
+async def create_annotation(doc_id: str, request: Request) -> dict[str, Any]:
+    try:
+        meta = store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="标注必须是 JSON。") from exc
+
+    annotation_id = uuid4().hex
+    created = db.utcnow()
+    try:
+        annotation = annotations.normalize_annotation(
+            payload,
+            doc_id=doc_id,
+            doc_format=meta["format"],
+            annotation_id=annotation_id,
+            now=created,
+            page_count=int(meta["pages"]),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    store.save_annotation(doc_id, annotation, annotation_id=annotation_id, created_at=created)
+    return {"annotation": annotation, "id": annotation_id}
+
+
+@app.delete("/api/documents/{doc_id}/annotations/{annotation_id}", status_code=204)
+async def delete_annotation(doc_id: str, annotation_id: str) -> Response:
+    try:
+        store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+    if not store.delete_annotation(doc_id, annotation_id):
+        raise HTTPException(status_code=404, detail="标注不存在。")
+    return Response(status_code=204)
+
+
+# --- chat -------------------------------------------------------------------
 
 
 @app.post("/api/chat")
@@ -187,24 +310,29 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     if not doc_ids:
         raise HTTPException(status_code=400, detail="请至少勾选一份资料。")
 
-    document_metas: dict[str, dict] = {}
+    all_documents: dict[str, dict] = {}
     for doc_id in doc_ids:
         try:
-            document_metas[doc_id] = load_document(doc_id)
-        except DocumentNotFound as exc:
+            all_documents[doc_id] = store.load_document(doc_id)
+        except store.DocumentNotFound as exc:
             raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
 
+    ready_ids = [doc_id for doc_id in doc_ids if all_documents[doc_id]["status"] == "ready"]
+    if not ready_ids:
+        busy = any(d["status"] in {"queued", "parsing", "indexing"} for d in all_documents.values())
+        raise HTTPException(
+            status_code=409,
+            detail="所选资料还在解析中，请稍候再问。" if busy else "所选资料解析失败，请在资料库中查看原因。",
+        )
+
     try:
-        sources = retrieve_top_chunks(doc_ids, body.question)
-    except (DocumentNotFound, OSError) as exc:
-        raise HTTPException(status_code=422, detail="资料索引缺失，请重新上传该 PDF。") from exc
+        sources = await retrieve_top_chunks(ready_ids, body.question)
+    except (store.DocumentNotFound, OSError) as exc:
+        raise HTTPException(status_code=422, detail="资料索引缺失，请重新解析该资料。") from exc
 
-    citations = {
-        f"c{index}": chunk
-        for index, chunk in enumerate(sources, start=1)
-    }
+    citations = {f"c{index}": chunk for index, chunk in enumerate(sources, start=1)}
 
-    snip_context = _resolve_snip_context(body, document_metas)
+    snip_context = _resolve_snip_context(body, all_documents)
 
     config = resolve_llm_config(
         body_api_key=body.api_key,
@@ -214,9 +342,7 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
         header_base_url=request.headers.get("x-base-url"),
         header_model=request.headers.get("x-model"),
     )
-
-    parsed_base_url = urlparse(config.base_url)
-    if parsed_base_url.scheme not in {"http", "https"} or not parsed_base_url.netloc:
+    if not base_url_is_valid(config.base_url):
         raise HTTPException(
             status_code=400,
             detail="Base URL 必须是完整的 http:// 或 https:// 地址。",
@@ -280,9 +406,9 @@ def _resolve_snip_context(
     meta = document_metas.get(snip_doc_id)
     if meta is None:
         try:
-            meta = load_document(snip_doc_id)
-        except DocumentNotFound as exc:
-            raise HTTPException(status_code=404, detail="框选图片来源资料不存在。") from exc
+            meta = store.load_document(snip_doc_id)
+        except store.DocumentNotFound as exc:
+            raise HTTPException(status_code=404, detail="框选图片图片来源不存在。") from exc
 
     page_count = int(meta.get("pages", 0) or 0)
     if page_count and body.page > page_count:
@@ -293,7 +419,7 @@ def _resolve_snip_context(
     if not page_text:
         try:
             page_text = _page_text_from_chunks(snip_doc_id, body.page)
-        except (DocumentNotFound, OSError):
+        except (store.DocumentNotFound, OSError):
             page_text = ""
 
     return SnipContext(
@@ -327,12 +453,8 @@ def _normalize_png_base64(value: str) -> str:
 
 
 def _page_text_from_chunks(doc_id: str, page: int) -> str:
-    chunks = load_chunks(doc_id)
-    texts = [
-        str(chunk.get("text", "")).strip()
-        for chunk in chunks
-        if int(chunk.get("page", 0) or 0) == page
-    ]
+    chunks = store.load_chunks_page(doc_id, page)
+    texts = [str(chunk.get("text", "")).strip() for chunk in chunks]
     return "\n".join(text for text in texts if text)[:12_000]
 
 
@@ -340,6 +462,67 @@ def _sse(payload: dict) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return f"data: {encoded}\n\n"
 
+
+# --- diagram repair ---------------------------------------------------------
+
+
+class DiagramRepairRequest(BaseModel):
+    kind: Literal["mermaid", "markmap"]
+    source: str = Field(min_length=1, max_length=MAX_DIAGRAM_SOURCE_CHARS)
+    error: str = Field(default="", max_length=2_000)
+
+    api_key: str | None = Field(default=None, max_length=8192)
+    base_url: str | None = Field(default=None, max_length=2048)
+    model: str | None = Field(default=None, max_length=256)
+    light_model: str | None = Field(default=None, max_length=256)
+
+
+@app.post("/api/diagrams/repair")
+async def repair_diagram(body: DiagramRepairRequest, request: Request) -> dict[str, Any]:
+    """One repair attempt by the cheap tier. The caller falls back to the source."""
+
+    main_config = resolve_llm_config(
+        body_api_key=body.api_key,
+        body_base_url=body.base_url,
+        body_model=body.model,
+        header_api_key=request.headers.get("x-api-key"),
+        header_base_url=request.headers.get("x-base-url"),
+        header_model=request.headers.get("x-model"),
+    )
+    if not base_url_is_valid(main_config.base_url):
+        raise HTTPException(status_code=400, detail="Base URL 必须是完整的 http:// 或 https:// 地址。")
+
+    config = resolve_light_config(
+        main_config,
+        body_light_model=body.light_model,
+        header_light_model=request.headers.get("x-light-model"),
+    )
+    messages = build_repair_messages(body.kind, body.source, body.error)
+    try:
+        repaired = await complete(config, messages, max_tokens=4_000)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail="模型调用失败：" + safe_error_message(exc, config.api_key)
+        ) from exc
+
+    repaired = _strip_fences(repaired, body.kind)
+    if not repaired or repaired.strip() == body.source.strip():
+        return {"repaired": None}
+    return {"repaired": repaired}
+
+
+def _strip_fences(text: str, kind: str) -> str:
+    text = text.strip()
+    if "```" in text:
+        inner = text.split("```")[1] if text.count("```") >= 2 else ""
+        inner = inner.strip()
+        if inner.lower().startswith(kind):
+            inner = inner[len(kind):].strip()
+        text = inner or text
+    return text.strip()
+
+
+# --- static frontend --------------------------------------------------------
 
 _ASSETS_DIR = FRONTEND_DIST / "assets"
 if _ASSETS_DIR.is_dir():
@@ -372,4 +555,4 @@ async def serve_frontend(path: str):
         if requested.is_file():
             return FileResponse(requested)
 
-    return FileResponse(index, headers={"Cache-Control": "no-cache"})
+    return FileResponse(index, headers={"Cache-Control": "no-cache", "Content-Security-Policy": CONTENT_SECURITY_POLICY})
