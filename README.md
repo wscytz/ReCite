@@ -8,6 +8,7 @@
 
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
 - **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB。
+- **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -103,6 +104,36 @@
 - `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
 - 标注按资料持久化在 SQLite，SVG 选择器只接受规范化的 `<svg>` + `<rect>` 形式。
 
+### MCP Server（给外部 Agent）
+
+- `backend/app/mcp_server.py` 通过 stdio 暴露本地资料库，供 Claude Desktop、Cursor 等 MCP 客户端调用；读取同一份 SQLite，不调用模型、不发网络请求。
+- 工具：
+  - `search_library(query, limit, doc_ids?)`：检索并返回带页码的片段；
+  - `list_documents()` / `get_chunk(chunk_id)` / `get_document_text(doc_id, page_from, page_to)`：资料列表、单块原文（含 W3C selector）、页范围原文；
+  - `list_cards(status?, limit?)` / `create_card(front, back, doc_id?, page?)` / `get_weak_cards(limit?)` / `get_review_summary()`：卡片与复习状态。
+- 除 `create_card` 外全部只读；`create_card` 只创建待审卡片，仍需在应用里审核启用。
+- 配置示例（把 `<仓库绝对路径>` 换成实际路径）：
+
+```json
+{
+  "mcpServers": {
+    "justasimple-reader": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "<仓库绝对路径>/backend",
+        "python",
+        "-m",
+        "app.mcp_server"
+      ]
+    }
+  }
+}
+```
+
+- 默认读取 `backend/data`；换过 `READER_DATA_DIR` 时，在配置的 `env` 里一起设置。
+
 ### 备份与导出
 
 - 「复习 → 统计」提供两个只读下载：
@@ -125,6 +156,7 @@
 | 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
 | 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
 | 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
+| 外部集成 | MCP 2.3（stdio）：检索、原文、卡片与薄弱点工具 |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
 | 存储 | SQLite `app.db`（元数据 / 分块 / 标注 / 任务）+ LanceDB 目录 + 原始文件 |
@@ -154,6 +186,8 @@ justasimple-reader/
 │       ├── embeddings.py       # 可选的向量化
 │       ├── tutor.py            # 苏格拉底状态机与控制行剥离
 │       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
+│       ├── export.py           # 备份 zip 与卡片 Markdown 导出
+│       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片）
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
 │       ├── annotations.py      # W3C 选择器与校验
 │       ├── ingest.py           # PDF 原生文本层抽取与分块
@@ -331,7 +365,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、API 生命周期与 SSE 顺序。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、MCP 工具注册与只读行为、API 生命周期与 SSE 顺序。
 
 ## 已知边界
 
@@ -344,6 +378,7 @@ data: {"type":"done"}
 - 交互实验与图表一样依赖模型遵循围栏协议；模型未按要求输出时，内容退回普通代码块显示。
 - 声明式组件只接受约定的三种 JSON schema；模型输出不合法时回退到原始 JSON 与错误信息。统计图是静态数据快照，不提供缩放、联动或导出。
 - 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
+- MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
 - 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
@@ -376,4 +411,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。后续按路线图推进：FSRS 个性化参数优化器与更完整的学习看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。后续按路线图推进：Zotero / Anki 桥接（Obsidian 需另行确认）、FSRS 个性化参数优化器与更完整的学习看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）。

@@ -20,6 +20,7 @@
 | 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。测验卡「加入复习」只创建 `pending` 卡片。 |
 | 复习统计 | `/api/review/stats` 的 `daily` / `ratings` 计入所有已发生复习（含撤销），`retention` 只计有效复习；日期按本地日历日分桶。 |
 | 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；接口只读。 |
+| MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -130,6 +131,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 8. **复习面板没有卡片**：只有深学答错或查看解析才会生成待审草稿；草稿要在收件箱保存并启用后才进入今日队列。
 9. **声明式组件显示原始 JSON**：围栏内不是合法 JSON 或字段不满足 schema；看提示里的字段路径（如 `x`、`series.0.data`），并检查模型是否把 `[cN]` 或注释写进了围栏。
 10. **统计页没有图**：没有复习记录时只显示提示，不渲染空图；至少评分一次后再看，或确认 `GET /api/review/stats` 的 `reviews_in_window` 大于 0。
+11. **MCP 客户端连不上 / 工具为空**：确认 `command` 是 `uv`、`--directory` 指向 `backend`、`READER_DATA_DIR` 与实际数据目录一致；服务端不能把日志 print 到 stdout，否则会污染协议。
 
 ## 不要在没有迁移方案时动的东西
 
@@ -140,6 +142,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 | SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；`tutor` 只能出现在 `citations` 之后、第一条 `delta` 之前，且仅限深学模式。 |
 | 导师阶段名与控制行 | 前端阶段标签、提示词拼装与状态迁移都按这些字符串判断；控制行必须在流中剥离。 |
 | artifact 宿主与消息协议 | `sandbox.html`、CSP 指令、`artifact-render` / `artifact-resize` 消息名与 120–900px 上限共同构成隔离边界。 |
+| MCP 工具名与参数 | Claude Desktop / Cursor 的配置与调用都按这些名字；stdout 被协议占用，不能混入日志。 |
 | 声明式围栏名与 JSON schema | `chart` / `compare` / `quiz` 的字段名、长度关系与 0 基 `answer` 是提示词、Zod 校验与渲染组件之间的协议。 |
 | `reviews` 的只追加语义 | 撤销必须是新行；改成 UPDATE/DELETE 会破坏无损重算与未来参数升级。 |
 | 资料颜色 `#2563EB` / `#D97706` | 角标、高亮框和资料库共同表达双色溯源。 |
@@ -157,6 +160,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 | 前端生产构建 | `cd frontend && npm run build` |
 | 重建 PDF.js 本地资源 | `cd frontend && npm run copy-pdf-assets` |
 | 只跑 Worker（前台） | `cd backend && uv run python -m app.worker` |
+| 只跑 MCP Server（stdio） | `cd backend && uv run python -m app.mcp_server` |
 | 跑完队列后退出（脚本 / 测试） | `cd backend && uv run python -m app.worker --drain` |
 | 一键启动 | `./start.sh` |
 | 开发模式 | `./dev.sh` |
