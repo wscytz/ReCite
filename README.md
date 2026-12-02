@@ -333,7 +333,7 @@ cd ../frontend && npm run typecheck && npm run build
 如果扫描版 PDF 的文字字符数为 0，需要先 OCR 才能进入当前检索链路。仓库提供独立的离线预处理工具：
 
 ```bash
-# 仅首次；需要 Python 3.11，约 910 MB 环境，不进入主后端
+# 仅首次；需要 Python 3.11，约 1 GB 环境，不进入主后端
 python3.11 -m venv .venv-ocr
 .venv-ocr/bin/pip install -r tools/ocr/requirements.lock
 
