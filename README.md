@@ -7,7 +7,7 @@
 ## 0.3 版做了什么
 
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
-- **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB。
+- **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
 - **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
@@ -139,6 +139,7 @@
 - 「复习 → 统计」提供两个只读下载：
   - 下载卡片 Markdown：按待审 / 已启用 / 已暂停分组，包含正反面、来源与下次到期；
   - 下载完整备份 `.zip`：用 SQLite 在线备份 API 生成一致性快照，包含 `app.db`、`docs/` 原始文件、`manifest.json` 与恢复说明；`lancedb/` 不进包，启动时会自动重建。
+  - 下载 Anki 卡片 `.apkg`：默认导出已启用卡片的正面、背面与来源；GUID 固定为卡片 id，重复导入不会重复建卡；FSRS 调度状态留在本应用，Anki 会按新卡处理。
 - 备份接口只读，不触发解析、索引或模型调用。恢复时停服务、把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再运行 `./start.sh`。
 - 备份包含个人资料与学习数据，请妥善保管，不要上传到公开位置。
 
@@ -327,6 +328,7 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/review/summary` | 待审、到期、活跃卡片、准备度与牌组信息 |
 | `GET /api/review/stats?days=30` | 每日复习量、四档评分分布、记得率、到期预测 |
 | `GET /api/export/cards.md` | 下载卡片 Markdown（只读） |
+| `GET /api/export/cards.apkg?status=active` | 下载 Anki 卡片包（只读） |
 | `GET /api/export/backup.zip` | 下载含 `app.db` 与原始资料的备份 zip（只读） |
 | `GET /api/decks` / `PATCH /api/decks/{id}` | 牌组列表 / 设置考期与目标保留率 |
 
@@ -379,6 +381,7 @@ data: {"type":"done"}
 - 声明式组件只接受约定的三种 JSON schema；模型输出不合法时回退到原始 JSON 与错误信息。统计图是静态数据快照，不提供缩放、联动或导出。
 - 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
 - MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
+- APKG 只含卡片文本：换行转成 `<br>`、HTML 已转义；不含图片、LaTeX 与 FSRS 调度状态，Anki 侧会按新卡和自己的调度器处理。
 - 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。

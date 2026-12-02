@@ -19,7 +19,7 @@
 | 交互实验沙箱 | 只有 ```artifact 围栏进沙箱；iframe 只开 `allow-scripts`；包装文档带零外联 CSP；父页面只处理来源匹配的 `artifact-resize` 消息，高度限制 120–900px。 |
 | 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。测验卡「加入复习」只创建 `pending` 卡片。 |
 | 复习统计 | `/api/review/stats` 的 `daily` / `ratings` 计入所有已发生复习（含撤销），`retention` 只计有效复习；日期按本地日历日分桶。 |
-| 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；接口只读。 |
+| 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；APKG 只导出文本、GUID 固定为 card id、不迁移调度状态；接口只读。 |
 | MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
@@ -80,7 +80,7 @@ git reset --hard <good-sha>
 - [ ] 提一个「可调参交互实验」问题：artifact 应渲染为带「沙箱运行 · 无外联」条的面板，滑块/按钮可用；Network 中没有外部请求，控制台只出现预期的 CSP 拦截记录。
 - [ ] 提一个「统计图 + 对比表 + 测验卡」问题：三个组件都应渲染；测验可以检查答案并再试一次；故意让模型输出坏 JSON 时显示「组件数据未通过校验」而不是白屏或抛错。
 - [ ] 在测验卡点「加入复习」：收件箱应出现对应卡片；启用并评分一次后，「统计」里的复习量与记得率应更新。
-- [ ] 在「复习 → 统计」下载卡片 Markdown 与完整备份；zip 内应有 `app.db`、`docs/` 与 `manifest.json`。
+- [ ] 在「复习 → 统计」下载卡片 Markdown、完整备份与 Anki `.apkg`；zip 内应有 `app.db`、`docs/`、`manifest.json`；APKG 应能被 Anki 正常导入。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -132,6 +132,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 9. **声明式组件显示原始 JSON**：围栏内不是合法 JSON 或字段不满足 schema；看提示里的字段路径（如 `x`、`series.0.data`），并检查模型是否把 `[cN]` 或注释写进了围栏。
 10. **统计页没有图**：没有复习记录时只显示提示，不渲染空图；至少评分一次后再看，或确认 `GET /api/review/stats` 的 `reviews_in_window` 大于 0。
 11. **MCP 客户端连不上 / 工具为空**：确认 `command` 是 `uv`、`--directory` 指向 `backend`、`READER_DATA_DIR` 与实际数据目录一致；服务端不能把日志 print 到 stdout，否则会污染协议。
+12. **APKG 导入后没有复习进度**：APKG 只带卡片文本，FSRS 状态不迁移，Anki 会按新卡安排；重复导入不会重复建卡，因为 GUID 固定为 card id。
 
 ## 不要在没有迁移方案时动的东西
 
