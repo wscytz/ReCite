@@ -1,7 +1,16 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Archive, Check, Download, Package, RotateCcw, X } from 'lucide-react'
+import {
+  Archive,
+  Check,
+  Download,
+  ExternalLink,
+  Package,
+  RotateCcw,
+  X,
+} from 'lucide-react'
 import {
   deleteCard,
+  fetchChunk,
   fetchReviewQueue,
   fetchReviewStats,
   fetchReviewSummary,
@@ -12,7 +21,7 @@ import {
   updateDeck,
 } from '../lib/api'
 import type { ChartSpec } from '../lib/declarative'
-import type { ReviewCard, ReviewStats, ReviewSummary } from '../types'
+import type { Chunk, ReviewCard, ReviewStats, ReviewSummary } from '../types'
 
 const ChartBlock = lazy(() =>
   import('./ChartBlock').then((module) => ({ default: module.ChartBlock })),
@@ -22,6 +31,7 @@ interface ReviewDialogProps {
   open: boolean
   onClose: () => void
   onChanged: () => void
+  onJump?: (chunk: Chunk) => void
 }
 
 type Tab = 'inbox' | 'review' | 'stats'
@@ -88,7 +98,47 @@ function StatTile({
   )
 }
 
-export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
+function CardSourceLine({
+  card,
+  onJump,
+  busy,
+}: {
+  card: ReviewCard
+  onJump?: (card: ReviewCard) => void
+  busy: boolean
+}) {
+  const source = card.source
+  if (!source.doc_name && !source.chunk_id && !source.session_id) {
+    return null
+  }
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      <p className="font-mono text-[9.5px] leading-4 text-[#7C7C77]">
+        {source.doc_name}
+        {source.page ? ` · 第 ${source.page} 页` : ''}
+        {source.session_id ? ' · 来自深学会话' : ''}
+      </p>
+      {source.chunk_id && onJump ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onJump(card)}
+          className="inline-flex h-5 items-center gap-1 rounded px-1 text-[10px] text-accent transition-colors hover:bg-[#EEF3FE] disabled:opacity-40"
+        >
+          <ExternalLink size={10} aria-hidden="true" />
+          跳到原文
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+export function ReviewDialog({
+  open,
+  onClose,
+  onChanged,
+  onJump,
+}: ReviewDialogProps) {
   const [tab, setTab] = useState<Tab>('inbox')
   const [summary, setSummary] = useState<ReviewSummary | null>(null)
   const [pending, setPending] = useState<ReviewCard[]>([])
@@ -252,6 +302,24 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
       setLastReviewed(null)
     })
 
+  const jumpToSource = async (card: ReviewCard) => {
+    const chunkId = card.source.chunk_id
+    if (!chunkId || !onJump || busy) {
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const chunk = await fetchChunk(chunkId)
+      onJump(chunk)
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '无法读取原文片段。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const saveExam = (clear: boolean) =>
     run(async () => {
       if (!deck) {
@@ -376,13 +444,11 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
                         rows={4}
                         className="mt-1 block w-full resize-y rounded-md border border-line bg-white px-2 py-1.5 text-[12.5px] leading-[1.6] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
                       />
-                      {card.source.doc_name ? (
-                        <p className="mt-1.5 font-mono text-[9.5px] text-[#7C7C77]">
-                          {card.source.doc_name}
-                          {card.source.page ? ` · 第 ${card.source.page} 页` : ''}
-                          {card.source.session_id ? ' · 来自深学会话' : ''}
-                        </p>
-                      ) : null}
+                      <CardSourceLine
+                        card={card}
+                        onJump={onJump ? jumpToSource : undefined}
+                        busy={busy}
+                      />
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
@@ -504,13 +570,12 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
                     <p className="mt-1.5 whitespace-pre-wrap border-t border-line pt-3 text-[13px] leading-[1.75] text-[#2F2F2C]">
                       {currentCard.back}
                     </p>
-                    {currentCard.source.doc_name ? (
-                      <p className="mt-3 font-mono text-[9.5px] text-[#7C7C77]">
-                        {currentCard.source.doc_name}
-                        {currentCard.source.page
-                          ? ` · 第 ${currentCard.source.page} 页`
-                          : ''}
-                      </p>
+                    {currentCard.source.doc_name || currentCard.source.chunk_id ? (
+                      <CardSourceLine
+                        card={currentCard}
+                        onJump={onJump ? jumpToSource : undefined}
+                        busy={busy}
+                      />
                     ) : null}
                   </>
                 ) : null}

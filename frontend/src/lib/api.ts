@@ -4,6 +4,7 @@ import type {
   CardSource,
   CardStatus,
   ChatMode,
+  Chunk,
   CitationMap,
   Deck,
   DocumentDetail,
@@ -68,6 +69,15 @@ export async function getDocument(docId: string): Promise<DocumentDetail> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as DocumentDetail
+}
+
+export async function fetchChunk(chunkId: string): Promise<Chunk> {
+  const response = await fetch(`${API_BASE}/api/chunks/${encodeURIComponent(chunkId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { chunk: Chunk }
+  return body.chunk
 }
 
 export async function uploadDocument(

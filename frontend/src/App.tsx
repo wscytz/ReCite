@@ -460,6 +460,7 @@ export default function App() {
         open={reviewOpen}
         onClose={() => setReviewOpen(false)}
         onChanged={refreshReviewBadge}
+        onJump={handleJump}
       />
     </div>
   )

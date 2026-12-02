@@ -1,12 +1,25 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BookPlus, Check, ListChecks, X } from 'lucide-react'
-import { createCard } from '../lib/api'
+import { createCard, listCards } from '../lib/api'
 import type { QuizSpec } from '../lib/declarative'
 import type { CardSource } from '../types'
 
 interface QuizCardProps {
   spec: QuizSpec
   source?: CardSource
+}
+
+// Markdown re-parses while the answer streams, which can recreate the card
+// component. Keep the "already sent" flag outside React so a remount cannot
+// forget it or create a duplicate.
+const savedQuizKeys = new Set<string>()
+
+function quizKey(spec: QuizSpec, source?: CardSource): string {
+  return [
+    spec.question,
+    spec.options.join('\u001f'),
+    source?.chunk_id ?? '',
+  ].join('\u001e')
 }
 
 function optionLabel(index: number): string {
@@ -16,10 +29,15 @@ function optionLabel(index: number): string {
 export function QuizCard({ spec, source }: QuizCardProps) {
   const [selected, setSelected] = useState<number | null>(null)
   const [checked, setChecked] = useState(false)
+  const key = quizKey(spec, source)
   const [saveState, setSaveState] = useState<
     'idle' | 'saving' | 'saved' | 'error'
-  >('idle')
+  >(() => (savedQuizKeys.has(key) ? 'saved' : 'idle'))
   const correct = checked && selected === spec.answer
+
+  useEffect(() => {
+    setSaveState(savedQuizKeys.has(key) ? 'saved' : 'idle')
+  }, [key])
 
   const addToReview = async () => {
     if (saveState === 'saving' || saveState === 'saved') {
@@ -27,15 +45,24 @@ export function QuizCard({ spec, source }: QuizCardProps) {
     }
     setSaveState('saving')
     try {
-      const back = `正确答案：${spec.options[spec.answer]}${
-        spec.explanation ? `\n\n${spec.explanation}` : ''
-      }`
-      await createCard({
-        front: spec.question,
-        back,
-        source,
-        status: 'pending',
-      })
+      const pending = await listCards('pending')
+      const duplicate = pending.some(
+        (card) =>
+          card.front === spec.question &&
+          (card.source.chunk_id ?? '') === (source?.chunk_id ?? ''),
+      )
+      if (!duplicate) {
+        const back = `正确答案：${spec.options[spec.answer]}${
+          spec.explanation ? `\n\n${spec.explanation}` : ''
+        }`
+        await createCard({
+          front: spec.question,
+          back,
+          source,
+          status: 'pending',
+        })
+      }
+      savedQuizKeys.add(key)
       setSaveState('saved')
       window.dispatchEvent(new Event('review-cards-changed'))
     } catch {
