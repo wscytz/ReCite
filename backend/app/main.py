@@ -11,7 +11,9 @@ import base64
 import binascii
 import json
 import logging
+import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
@@ -23,8 +25,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
-from . import annotations, cards, db, embeddings, handlers, jobs, parsers, store, tutor
+from . import annotations, cards, db, embeddings, export, handlers, jobs, parsers, store, tutor
 from .llm import (
     SnipContext,
     base_url_is_valid,
@@ -832,6 +835,42 @@ def _strip_fences(text: str, kind: str) -> str:
             inner = inner[len(kind):].strip()
         text = inner or text
     return text.strip()
+
+
+# --- export ------------------------------------------------------------------
+
+
+@app.get("/api/export/cards.md")
+async def export_cards_markdown() -> Response:
+    return Response(
+        content=export.cards_markdown(),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{export.cards_filename()}"'
+            ),
+        },
+    )
+
+
+@app.get("/api/export/backup.zip")
+async def export_backup_archive() -> FileResponse:
+    handle = tempfile.NamedTemporaryFile(
+        prefix="reader-backup-", suffix=".zip", delete=False
+    )
+    handle.close()
+    archive = Path(handle.name)
+    try:
+        export.write_backup_archive(archive)
+    except Exception:
+        archive.unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        archive,
+        media_type="application/zip",
+        filename=export.backup_filename(),
+        background=BackgroundTask(archive.unlink, missing_ok=True),
+    )
 
 
 # --- static frontend --------------------------------------------------------

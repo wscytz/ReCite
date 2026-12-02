@@ -11,6 +11,7 @@ backend/data/
 ```
 
 - 旧版（0.1）的 `docs/<doc_id>/meta.json` + `chunks.json` 会在启动时自动导入一次，旧文件保留不动。
+- 换机或留档：用「复习 → 统计 → 下载完整备份」，或 `GET /api/export/backup.zip`；包内含 `app.db` 与 `docs/`，不含可重建的 `lancedb/`。
 - 安全清空并重新上传即可重建：先停服务，再删除 `app.db*`、`lancedb/` 与 `docs/` 下的文档目录（保留 `.gitkeep`）。
 - 升级解析器或修改分块结构时，优先做向后兼容读取；否则请明确清空缓存并重新导入，不能静默破坏旧数据。
 - 绝不提交 `backend/data/` 中的原文件、`.env` 或 API Key。
