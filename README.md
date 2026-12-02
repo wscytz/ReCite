@@ -2,9 +2,11 @@
 
 本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度，以及零外联的交互实验沙箱。
+当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度，零外联的交互实验沙箱，以及用 Zod 严格校验的声明式组件（统计图 / 对比表 / 测验卡）。
 
 ## 0.3 版做了什么
+
+- **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -84,6 +86,16 @@
 - 内联脚本可用：滑块、按钮、canvas / 内联 SVG 都可以；ResizeObserver 把内容高度回传，父页面只接受 `event.source` 匹配的 `artifact-resize` 消息，并限制在 120–900px。
 - 流式输出时未闭合的围栏只显示「交互实验生成中」，不会对半截 HTML 建 iframe；「重置」会重新载入实验。
 
+### 声明式组件（统计图 / 对比 / 测验）
+
+- 模型在用户明确要求时输出严格 JSON：
+  - ```chart：柱状图 / 折线图 / 饼图，字段为 `type`、`x`、`series`，可选 `title`、`yLabel`；
+  - ```compare：对比矩阵，字段为 `columns` 与 `rows`；
+  - ```quiz：小测验，字段为 `question`、`options`、`answer`（0 基下标），可选 `explanation`。
+- 前端用 Zod `strictObject` 校验字段、长度与下标；不合格时显示「组件数据未通过校验」和原始 JSON，不吞错误、不渲染半成品。
+- 统计图从 `echarts/core` 按需注册 bar/line/pie，独立懒加载 chunk，不进入主包；对比表与测验卡是普通 React 组件。
+- 测验卡支持选择、检查答案、显示解析与再试一次，不写 localStorage，也不产生复习记录。
+
 ### 标注数据
 
 - `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
@@ -102,6 +114,7 @@
 | 检索 | LanceDB 原生全文（ICU 分词）+ 可选向量混合（RRF）；回退 jieba + BM25 |
 | 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
 | 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
+| 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
 | 存储 | SQLite `app.db`（元数据 / 分块 / 标注 / 任务）+ LanceDB 目录 + 原始文件 |
@@ -143,6 +156,9 @@ justasimple-reader/
 │   │   │   ├── PdfViewer.tsx
 │   │   │   ├── EpubViewer.tsx  # foliate-js，CFI 跳转与高亮
 │   │   │   ├── DiagramBlock.tsx
+│   │   │   ├── ChartBlock.tsx  # ECharts 统计图（按需懒加载）
+│   │   │   ├── CompareTable.tsx
+│   │   │   ├── QuizCard.tsx
 │   │   │   ├── ReviewDialog.tsx # 待审收件箱、今日复习、考期与准备度
 │   │   │   ├── DocumentLibrary.tsx
 │   │   │   └── ...
@@ -302,7 +318,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、artifact 围栏提示词契约、API 生命周期与 SSE 顺序。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck/生产构建与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、artifact / 声明式围栏提示词契约、API 生命周期与 SSE 顺序。
 
 ## 已知边界
 
@@ -313,6 +329,7 @@ data: {"type":"done"}
 - 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
 - 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。
 - 交互实验与图表一样依赖模型遵循围栏协议；模型未按要求输出时，内容退回普通代码块显示。
+- 声明式组件只接受约定的三种 JSON schema；模型输出不合法时回退到原始 JSON 与错误信息。统计图是静态数据快照，不提供缩放、联动或导出。
 - 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
@@ -345,4 +362,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 已落地苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度，以及零外联的交互实验沙箱。后续按路线图推进：AG-UI / OpenUI 声明式组件目录（对比矩阵、统计图、测验卡）与 FSRS 个性化参数优化器、学习统计看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件。AG-UI 事件协议仍有意沿用现有 SSE。后续按路线图推进：FSRS 个性化参数优化器与学习统计看板（Phase 4）、上下文检索与重排（Phase 3）、播客与空间白板（Phase 3）、Zotero / Obsidian / Anki 桥接（Phase 4）。

@@ -17,6 +17,7 @@
 | 定位 | 每个分块与标注都带 W3C selector，并冗余保存 TextQuoteSelector。 |
 | 深学状态机 | 阶段固定 `diagnostic → scaffolding → retrieval_check → consolidation`（另有 `complete`）；尝试计数与答案封锁由后端维护；模型首行控制行 `<<TUTOR ...>>` 必须在流中剥离。 |
 | 交互实验沙箱 | 只有 ```artifact 围栏进沙箱；iframe 只开 `allow-scripts`；包装文档带零外联 CSP；父页面只处理来源匹配的 `artifact-resize` 消息，高度限制 120–900px。 |
+| 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -74,6 +75,7 @@ git reset --hard <good-sha>
 - [ ] 打开「复习」：收件箱里保存并启用卡片，显示答案后评分一次，再撤销，确认卡片回到今日队列。
 - [ ] 提一个会输出 ```mermaid / ```markmap 的问题（或让模型画图），图表应渲染；断网时 Mermaid 修复合乎预期地失败并显示源码。
 - [ ] 提一个「可调参交互实验」问题：artifact 应渲染为带「沙箱运行 · 无外联」条的面板，滑块/按钮可用；Network 中没有外部请求，控制台只出现预期的 CSP 拦截记录。
+- [ ] 提一个「统计图 + 对比表 + 测验卡」问题：三个组件都应渲染；测验可以检查答案并再试一次；故意让模型输出坏 JSON 时显示「组件数据未通过校验」而不是白屏或抛错。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -114,6 +116,7 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 6. **交互实验空白**：确认模型用了 ```artifact 围栏且内容是自包含 HTML；检查控制台 CSP 记录；`frontend/public/sandbox.html` 必须被构建到 `dist/sandbox.html`。
 7. **深学状态不前进**：模型是否按首行输出 `<<TUTOR verdict=...>>`；没有控制行时后端按未判定处理，这是安全兜底。可先点「查看解析」继续，不要靠前端猜状态。
 8. **复习面板没有卡片**：只有深学答错或查看解析才会生成待审草稿；草稿要在收件箱保存并启用后才进入今日队列。
+9. **声明式组件显示原始 JSON**：围栏内不是合法 JSON 或字段不满足 schema；看提示里的字段路径（如 `x`、`series.0.data`），并检查模型是否把 `[cN]` 或注释写进了围栏。
 
 ## 不要在没有迁移方案时动的东西
 
@@ -124,6 +127,7 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 | SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；`tutor` 只能出现在 `citations` 之后、第一条 `delta` 之前，且仅限深学模式。 |
 | 导师阶段名与控制行 | 前端阶段标签、提示词拼装与状态迁移都按这些字符串判断；控制行必须在流中剥离。 |
 | artifact 宿主与消息协议 | `sandbox.html`、CSP 指令、`artifact-render` / `artifact-resize` 消息名与 120–900px 上限共同构成隔离边界。 |
+| 声明式围栏名与 JSON schema | `chart` / `compare` / `quiz` 的字段名、长度关系与 0 基 `answer` 是提示词、Zod 校验与渲染组件之间的协议。 |
 | `reviews` 的只追加语义 | 撤销必须是新行；改成 UPDATE/DELETE 会破坏无损重算与未来参数升级。 |
 | 资料颜色 `#2563EB` / `#D97706` | 角标、高亮框和资料库共同表达双色溯源。 |
 | SQLite schema | 走 `app/db.py` 的版本化迁移；不要原地改旧库结构。 |
