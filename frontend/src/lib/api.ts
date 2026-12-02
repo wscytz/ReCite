@@ -1,6 +1,9 @@
 import type {
   Annotation,
   ApiSettings,
+  BoardDetail,
+  BoardGraph,
+  BoardSummary,
   CardSource,
   CardStatus,
   ChatMode,
@@ -153,6 +156,63 @@ export async function runContextual(): Promise<{ queued: number; document_ids: s
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as { queued: number; document_ids: string[] }
+}
+
+export async function listBoards(): Promise<BoardSummary[]> {
+  const response = await fetch(`${API_BASE}/api/boards`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { boards: BoardSummary[] }
+  return body.boards
+}
+
+export async function createBoard(title?: string): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title?.trim() || undefined }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function loadBoard(boardId: string): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function saveBoard(
+  boardId: string,
+  graph: BoardGraph,
+  title: string,
+): Promise<BoardDetail> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, graph }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { board: BoardDetail }
+  return body.board
+}
+
+export async function deleteBoard(boardId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/api/boards/${encodeURIComponent(boardId)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
 }
 
 export async function listAnnotations(docId: string): Promise<Annotation[]> {

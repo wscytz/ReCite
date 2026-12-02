@@ -25,6 +25,7 @@
 | MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
 | 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。 |
 | 重排 | 只在 `RERANK_BASE_URL` + `RERANK_MODEL` 都配置时启用；先召回 Top-30 再取 Top-6；超时/报错必须回退原顺序。 |
+| 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -90,6 +91,8 @@ git reset --hard <good-sha>
 - [ ] 在「复习 → 统计」下载卡片 Markdown、完整备份与 Anki `.apkg`；zip 内应有 `app.db`、`docs/`、`manifest.json`；APKG 应能被 Anki 正常导入。
 - [ ] 在 `backend/.env` 打开 `CONTEXTUAL_RETRIEVAL=1` 并配置模型，上传资料后打开「API 设置」：检索增强应显示资料与片段就绪比例；点「生成缺失的上下文」后，资料的 `context_state` 变为 `ready`，回答仍正常。
 - [ ] 配置 `RERANK_BASE_URL` / `RERANK_MODEL` 后提一个中文问题，回答应正常；临时把重排地址改错，回答仍应正常回退。
+- [ ] 在一条带引用的回答下点「加入白板」：应生成概念卡与原文卡；拖动、连线、编辑正文后关闭再打开，内容仍在；原文卡「跳到原文」应定位到对应页并高亮。
+- [ ] 白板「自动布局」应重新排列节点；新增概念卡、切换/新建白板、删除白板都应正常，控制台无 React Flow 报错。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -147,6 +150,8 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 15. **检索增强一直「未开启 / 待配置」**：检查 `backend/.env` 的 `CONTEXTUAL_RETRIEVAL=1`，并确认 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 已设置；改完要重启 API 与 Worker。前端「API 设置」里的模型不会用于后台索引。
 16. **上下文生成卡在某份资料**：`GET /api/documents/{id}` 的 `context_state` 会显示 `queued` / `generating`；失败看 `context_error`。重解析会把状态重置为 `none`，未变文本会从 `chunk_context_cache` 复用。单份资料超过 `CONTEXTUAL_MAX_CHUNKS` 会直接失败，调大上限或拆分资料。
 17. **回答里出现了摘要内容 / 检索变慢**：摘要只应该在 `chunks.context` 与索引里，`llm.build_messages` 只用 `text`；若回答出现摘要，先查是否有人把 `context` 拼进了 `text`。检索变慢时检查 `RERANK_BASE_URL` 是否不可达；正常应回退且不报错。
+18. **白板保存失败（422）**：后端会拒绝空文本节点、重复节点 id、指向不存在节点的连线、超过 200/400 上限或非有限坐标。检查浏览器控制台的请求体与 `detail`，不要放宽校验来掩盖前端 bug。
+19. **白板打开空白 / 自动布局没反应**：先确认 `GET /api/boards/{id}` 返回的 `graph.nodes` 非空；自动布局依赖 `elkjs` 懒加载 chunk，构建后应存在 `elk.bundled-*.js`。控制台如出现 CSP 拦截，检查 `worker-src` 是否仍包含 `blob:`。
 
 ## 不要在没有迁移方案时动的东西
 

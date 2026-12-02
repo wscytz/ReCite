@@ -80,3 +80,12 @@ class DeckUpdateRequest(BaseModel):
     exam_date: str | None = Field(default=None, max_length=10)
     clear_exam_date: bool = False
     desired_retention: float | None = Field(default=None, ge=0.70, le=0.98)
+
+
+class BoardCreateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+
+
+class BoardSaveRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    graph: dict[str, Any] = Field(default_factory=dict)

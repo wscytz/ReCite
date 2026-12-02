@@ -194,6 +194,16 @@ citations → delta* → (error?) → done
 - `GET /api/contextual/stats` 的缓存命中率 = `cached_tokens / prompt_tokens`（没有输入 token 时为 0），只统计 `purpose='contextual'` 的调用。
 - 自动触发：`handle_index` 成功后，若功能可用且 `context_state=none`，入队 `contextualize`；上下文就绪后重新入队 `index`。`failed` 不自动重试，由用户显式触发。
 
+### 14. 空间白板（Phase 3）
+
+- 白板是用户数据，存 SQLite `boards` 表；`graph_json` 保存 React Flow 风格的 `{nodes, edges}`，后端只做校验与存取，**禁止**在服务端做布局。
+- `graph_json` 约束：节点 id 唯一；节点坐标是有限数值；每条边的 `source` / `target` 必须指向同板节点；单板最多 200 个节点、400 条边；单节点文本最多 2000 字；白板标题最多 120 字。
+- 自动布局在浏览器里用 `elkjs`；不要把布局库放进后端依赖，也不要在保存时重写用户拖动过的坐标。
+- 来源节点只保存 `chunk_id`、`doc_id` 与摘录；「跳到原文」复用 `GET /api/chunks/{id}` 与既有 highlight / 文档切换链路，**禁止**另建定位协议。
+- 白板不触发模型调用、不读写检索索引、不改资料与卡片状态；白板接口只读写 `boards`。
+- 前端用 `@xyflow/react` 渲染，白板对话框按需懒加载，避免进入主包；白板内容是用户输入，禁止用 `dangerouslySetInnerHTML`。
+- 白板标题与图 JSON 存 SQLite，不写 `localStorage`；`localStorage` 仍只放 API 配置与上次展示文档。
+
 ## 迭代纪律
 
 - 只修改当前任务严格需要的文件；加后端逻辑时不要顺手重写不相关 UI。

@@ -49,6 +49,59 @@ export interface DocumentDetail {
   toc: TocEntry[]
 }
 
+export type BoardNodeKind = 'concept' | 'source'
+
+export type BoardNodeData = {
+  text: string
+  title?: string
+  chunk_id?: string
+  doc_id?: string
+  doc_name?: string
+  page?: number
+}
+
+export interface BoardNode {
+  id: string
+  type: BoardNodeKind
+  position: { x: number; y: number }
+  data: BoardNodeData
+}
+
+export interface BoardEdge {
+  id: string
+  source: string
+  target: string
+  label?: string
+}
+
+export interface BoardGraph {
+  nodes: BoardNode[]
+  edges: BoardEdge[]
+}
+
+export interface BoardSummary {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  node_count: number
+  edge_count: number
+}
+
+export interface BoardDetail {
+  id: string
+  title: string
+  graph: BoardGraph
+  created_at: string
+  updated_at: string
+}
+
+export interface BoardSeed {
+  title: string
+  nodes: BoardNode[]
+  edges: BoardEdge[]
+}
+
 export interface ContextualSettings {
   enabled: boolean
   available: boolean
@@ -65,8 +118,7 @@ export interface RerankStatus {
   reason: string | null
 }
 
-export interface ContextualStats extends ContextualSettings {
-  documents: {
+export interface ContextualStats extends ContextualSettings {  documents: {
     total: number
     none: number
     queued: number

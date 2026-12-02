@@ -1,12 +1,13 @@
-import { BookOpen, GraduationCap, Settings2 } from 'lucide-react'
+import { BookOpen, GraduationCap, LayoutDashboard, Settings2 } from 'lucide-react'
 
 interface TopBarProps {
   onOpenSettings: () => void
   onOpenReview: () => void
+  onOpenBoard: () => void
   reviewBadge: number
 }
 
-export function TopBar({ onOpenSettings, onOpenReview, reviewBadge }: TopBarProps) {
+export function TopBar({ onOpenSettings, onOpenReview, onOpenBoard, reviewBadge }: TopBarProps) {
   return (
     <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-line bg-white px-4 sm:px-5">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -19,6 +20,15 @@ export function TopBar({ onOpenSettings, onOpenReview, reviewBadge }: TopBarProp
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onOpenBoard}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] hover:text-ink"
+        >
+          <LayoutDashboard size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>白板</span>
+        </button>
+
         <button
           type="button"
           onClick={onOpenReview}

@@ -1,4 +1,4 @@
-import { AlertCircle, Copy, Lightbulb } from 'lucide-react'
+import { AlertCircle, Copy, LayoutDashboard, Lightbulb } from 'lucide-react'
 import type {
   ApiSettings,
   ChatMessage as ChatMessageType,
@@ -15,6 +15,7 @@ interface ChatMessageProps {
   settings: ApiSettings
   onJump: (chunk: Chunk) => void
   onCopyCard: (message: ChatMessageType) => void
+  onAddToBoard: (message: ChatMessageType) => void
   onReveal: () => void
   canReveal: boolean
 }
@@ -34,6 +35,7 @@ export function ChatMessage({
   settings,
   onJump,
   onCopyCard,
+  onAddToBoard,
   onReveal,
   canReveal,
 }: ChatMessageProps) {
@@ -138,6 +140,14 @@ export function ChatMessage({
           >
             <Copy size={12} strokeWidth={1.9} aria-hidden="true" />
             复制 Markdown 卡片
+          </button>
+          <button
+            type="button"
+            onClick={() => onAddToBoard(message)}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-[#777772] transition-colors hover:bg-[#F5F5F2] hover:text-ink"
+          >
+            <LayoutDashboard size={12} strokeWidth={1.9} aria-hidden="true" />
+            加入白板
           </button>
         </div>
       ) : null}

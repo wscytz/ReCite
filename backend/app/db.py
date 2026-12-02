@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import paths
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BUSY_TIMEOUT_MS = 5_000
 
 _migrate_lock = threading.Lock()
@@ -198,6 +198,21 @@ _MIGRATIONS: list[tuple[int, str]] = [
             created_at        TEXT NOT NULL
         );
         CREATE INDEX llm_usage_purpose ON llm_usage (purpose, created_at);
+        """,
+    ),
+    (
+        4,
+        """
+        -- Spatial whiteboard. The graph is client-owned JSON; the server only
+        -- validates its shape and stores it. Layout runs in the browser.
+        CREATE TABLE boards (
+            id         TEXT PRIMARY KEY,
+            title      TEXT NOT NULL,
+            graph_json TEXT NOT NULL DEFAULT '{"nodes":[],"edges":[]}',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX boards_updated ON boards (updated_at DESC);
         """,
     ),
 ]

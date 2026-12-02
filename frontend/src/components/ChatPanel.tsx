@@ -32,6 +32,7 @@ interface ChatPanelProps {
   activeChunkId: string | null
   onClearSnip: () => void
   onJump: (chunk: Chunk) => void
+  onAddToBoard: (message: ChatMessageType) => void
 }
 
 interface ToastState {
@@ -47,6 +48,7 @@ export function ChatPanel({
   activeChunkId,
   onClearSnip,
   onJump,
+  onAddToBoard,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessageType[]>([])
   const [draft, setDraft] = useState('')
@@ -527,6 +529,7 @@ export function ChatPanel({
                 settings={settings}
                 onJump={onJump}
                 onCopyCard={handleCopyCard}
+                onAddToBoard={onAddToBoard}
                 onReveal={revealAnswer}
                 canReveal={
                   mode === 'socratic' &&

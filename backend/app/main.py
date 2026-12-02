@@ -28,6 +28,7 @@ from starlette.background import BackgroundTask
 
 from . import (
     annotations,
+    boards,
     cards,
     contextual,
     db,
@@ -54,6 +55,8 @@ from .llm import (
 from .paths import PROJECT_DIR
 from .retrieval import retrieve_top_chunks
 from .schemas import (
+    BoardCreateRequest,
+    BoardSaveRequest,
     CardCreateRequest,
     CardReviewRequest,
     CardUpdateRequest,
@@ -329,6 +332,45 @@ async def contextual_stats() -> dict[str, Any]:
         "rerank": rerank.describe(),
         "pending_jobs": jobs.pending_count(),
     }
+
+
+# --- spatial whiteboards (Phase 3) ------------------------------------------
+
+
+@app.get("/api/boards")
+async def list_boards() -> dict[str, Any]:
+    return {"boards": boards.list_boards()}
+
+
+@app.post("/api/boards", status_code=201)
+async def create_board(body: BoardCreateRequest) -> dict[str, Any]:
+    return {"board": boards.create_board(body.title)}
+
+
+@app.get("/api/boards/{board_id}")
+async def load_board(board_id: str) -> dict[str, Any]:
+    try:
+        return {"board": boards.load_board(board_id)}
+    except boards.BoardNotFound as exc:
+        raise HTTPException(status_code=404, detail="白板不存在。") from exc
+
+
+@app.put("/api/boards/{board_id}")
+async def save_board(board_id: str, body: BoardSaveRequest) -> dict[str, Any]:
+    try:
+        board = boards.save_board(board_id, title=body.title, graph=body.graph)
+    except boards.BoardNotFound as exc:
+        raise HTTPException(status_code=404, detail="白板不存在。") from exc
+    except boards.BoardError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"board": board}
+
+
+@app.delete("/api/boards/{board_id}", status_code=204)
+async def delete_board(board_id: str) -> Response:
+    if not boards.delete_board(board_id):
+        raise HTTPException(status_code=404, detail="白板不存在。")
+    return Response(status_code=204)
 
 
 # --- annotations (W3C Web Annotation Data Model) ----------------------------

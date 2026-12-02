@@ -9,6 +9,7 @@
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
 - **上下文检索（Phase 3 起步）**：可选地在索引阶段为每个片段生成一段背景摘要，与正文分开存储；摘要只进入全文索引与向量，不会进入回答提示词。摘要按「文档 + 片段文本哈希」缓存，重解析后文本未变的片段直接复用；前端「API 设置」里能看到就绪比例与提供方回报的缓存命中率。
 - **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
+- **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
 - **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
 - **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
@@ -64,6 +65,14 @@
 - ```mermaid：流程图、时序图、状态图等；首词校验 → 解析 → 一次轻量模型修复 → 源码兜底。
 - ```markmap：用 Markdown 标题层级渲染思维导图。
 - 流式输出时未闭合的图表围栏不会对半截代码调用解析。
+
+### 空间白板
+
+- 任意回答下方点「加入白板」：把回答要点生成为概念卡，把本轮实际引用的片段生成为原文卡，并自动连线。
+- 画布用 React Flow：拖动节点、从节点右侧圆点拖到另一个节点连线、选中后按 Delete / Backspace 删除。
+- 右侧检查器编辑节点标题与正文；原文卡显示资料名与页码，可「跳到原文」复用引用高亮链路。
+- 「自动布局」用 elkjs 分层排列；改动 700ms 后自动保存，也可手动保存。白板与节点存 SQLite，刷新页面后仍在。
+- 顶部「白板」可随时打开最近编辑的白板；支持新建、切换与删除，单板上限 200 节点 / 400 连线。
 
 ### 深学与复习
 
@@ -160,6 +169,7 @@
 | 学习闭环 | 后端苏格拉底四态状态机；py-fsrs 6.3（FSRS-6）、只追加复习日志、考期感知调度 |
 | 交互实验 | 独立 sandbox iframe（仅 `allow-scripts`）+ 零外联 CSP + 来源校验的 ResizeObserver 高度回传 |
 | 声明式组件 | Zod 4 严格 JSON 校验；ECharts 6 按需注册 bar/line/pie，独立懒加载 chunk |
+| 空间白板 | React Flow（@xyflow/react）+ elkjs 自动布局；图 JSON 存 SQLite，按需懒加载 |
 | 外部集成 | MCP 2.3（stdio）：检索、原文、卡片与薄弱点工具 |
 | 模型接入 | LiteLLM（统一走 OpenAI 兼容协议）、可选嵌入模型 |
 | 前端 | Vite 7、React 19、TypeScript 5.9、Tailwind 3、pdfjs-dist 6、foliate-js 1.0、Mermaid 12、Markmap 0.18 |
@@ -192,6 +202,7 @@ justasimple-reader/
 │       ├── embeddings.py       # 可选的向量化
 │       ├── tutor.py            # 苏格拉底状态机与控制行剥离
 │       ├── cards.py            # 卡片、牌组、FSRS 只追加日志与重放
+│       ├── boards.py           # 空间白板图校验与存取
 │       ├── export.py           # 备份 zip 与卡片 Markdown 导出
 │       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片）
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
@@ -210,6 +221,7 @@ justasimple-reader/
 │   │   │   ├── CompareTable.tsx
 │   │   │   ├── QuizCard.tsx
 │   │   │   ├── ReviewDialog.tsx # 待审收件箱、今日复习、考期与准备度
+│   │   │   ├── BoardDialog.tsx  # React Flow + ELK 空间白板（按需懒加载）
 │   │   │   ├── DocumentLibrary.tsx
 │   │   │   └── ...
 │   │   └── foliate-js.d.ts
@@ -332,6 +344,11 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `POST /api/documents/{doc_id}/contextualize` | 为单份资料排队生成检索上下文（202；未配置时 409） |
 | `POST /api/contextual/run` | 为所有缺少上下文的资料排队（202；未配置时 409） |
 | `GET /api/contextual/stats` | 上下文就绪比例、片段覆盖、token 用量与缓存命中率 |
+| `GET /api/boards` | 白板列表（标题、节点/连线数与更新时间） |
+| `POST /api/boards` | 新建白板 |
+| `GET /api/boards/{id}` | 读取白板图 JSON |
+| `PUT /api/boards/{id}` | 校验并保存白板标题与图 JSON |
+| `DELETE /api/boards/{id}` | 删除白板 |
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
 | `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
@@ -392,7 +409,7 @@ data: {"type":"done"}
 ./check.sh
 ```
 
-它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签。
+它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、白板图校验与 CRUD、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签、回答到白板的节点生成。
 
 ## 已知边界
 
@@ -407,6 +424,7 @@ data: {"type":"done"}
 - 上下文摘要由 Worker 使用后端 `.env` 的模型配置生成，不会读取浏览器里的 API 设置，也不把 Key 写入任务载荷或数据库。摘要属于生成内容，可能出错；它只影响召回，不会作为回答依据展示给模型。
 - 上下文检索默认关闭；大文档按 4.8 万字符窗口生成，单份资料默认最多 2000 个片段。开启前请估算模型费用，`GET /api/contextual/stats` 只统计提供方回报的 token 与缓存 token，不做估算。
 - 重排器是可选外部服务；未配置时不产生任何重排请求，配置后只发送问题与候选片段文本，不发送本地路径或 API Key（Key 只放在请求头）。
+- 白板图由浏览器生成与编辑，后端只做形状校验（节点/边上限、坐标有限、边端点存在）后存 SQLite；白板不会触发模型调用或索引写入。单板默认上限 200 个节点、400 条连线、节点文本 2000 字。
 - 学习统计的「每日复习量」包含后来撤销的记录（活动确实发生过），「记得率」只计有效复习；这是有意区分，不是口径漂移。
 - 学习统计是全库口径；复习队列与准备度跟随所选牌组。删除牌组前必须先移走或删除其中的卡片。
 - MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
@@ -443,4 +461,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索与可选重排已落地为可开关的索引增强；后续按路线图推进：播客概览、React Flow 空间白板、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排与 React Flow 空间白板已落地；后续按路线图推进：播客概览、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。

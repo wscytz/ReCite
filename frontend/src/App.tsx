@@ -22,12 +22,19 @@ import { PdfViewer } from './components/PdfViewer'
 const EpubViewer = lazy(() =>
   import('./components/EpubViewer').then((module) => ({ default: module.EpubViewer })),
 )
+// React Flow and ELK are only needed when the whiteboard opens.
+const BoardDialog = lazy(() =>
+  import('./components/BoardDialog').then((module) => ({ default: module.BoardDialog })),
+)
 import { SettingsDialog } from './components/SettingsDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
 import { ReviewDialog } from './components/ReviewDialog'
+import { buildBoardSeed } from './lib/board'
 import type {
   ApiSettings,
+  BoardSeed,
+  ChatMessage as ChatMessageType,
   Chunk,
   DocumentMeta,
   HighlightTarget,
@@ -54,6 +61,8 @@ export default function App() {
   const [snip, setSnip] = useState<SnipAttachment | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [reviewBadge, setReviewBadge] = useState(0)
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [boardSeed, setBoardSeed] = useState<BoardSeed | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -277,8 +286,17 @@ export default function App() {
     [documents],
   )
 
-  const handleDeleteDocument = useCallback(
-    async (docId: string) => {
+  const handleOpenBoard = useCallback(() => {
+    setBoardSeed(null)
+    setBoardOpen(true)
+  }, [])
+
+  const handleAddToBoard = useCallback((message: ChatMessageType) => {
+    setBoardSeed(buildBoardSeed(message))
+    setBoardOpen(true)
+  }, [])
+
+  const handleDeleteDocument = useCallback(    async (docId: string) => {
       try {
         await deleteDocument(docId)
         setDocuments((current) => current.filter((document) => document.id !== docId))
@@ -340,6 +358,7 @@ export default function App() {
       <TopBar
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenReview={() => setReviewOpen(true)}
+        onOpenBoard={handleOpenBoard}
         reviewBadge={reviewBadge}
       />
 
@@ -426,6 +445,7 @@ export default function App() {
               activeChunkId={highlight?.chunk.id ?? null}
               onClearSnip={handleClearSnip}
               onJump={handleJump}
+              onAddToBoard={handleAddToBoard}
             />
           </aside>
         </main>
@@ -454,6 +474,21 @@ export default function App() {
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}
         />
+      ) : null}
+
+      {boardOpen ? (
+        <Suspense fallback={null}>
+          <BoardDialog
+            open
+            seed={boardSeed}
+            onClose={() => {
+              setBoardOpen(false)
+              setBoardSeed(null)
+            }}
+            onSeedConsumed={() => setBoardSeed(null)}
+            onJump={handleJump}
+          />
+        </Suspense>
       ) : null}
 
       <ReviewDialog

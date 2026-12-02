@@ -58,6 +58,7 @@ def test_initialize_is_idempotent_and_uses_wal() -> None:
         "reviews",
         "chunk_context_cache",
         "llm_usage",
+        "boards",
     } <= tables
     assert versions == list(range(1, db.SCHEMA_VERSION + 1))
 
