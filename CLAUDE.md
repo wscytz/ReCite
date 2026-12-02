@@ -45,6 +45,7 @@ cd frontend && npm run typecheck && npm run test && npm run build
 - 所有 `bboxes` 坐标以页面左上角为原点，按页面宽高归一化到 `0.0 ~ 1.0`，保留 4 位小数。
 - 一个 Chunk 的每个原始文本块保留一个独立矩形；**绝不能**把双栏内容合并成一个跨栏大矩形。
 - Chunk 只在页内合并，不跨页。PDF 快速通道的文本仍来自 `page.get_text("blocks")` 的文本块（`block_type == 0`）；同一个块被拆成多个 chunk 时，`bboxes` 改用 `page.get_text("dict")` 的 lines 级矩形按行归并，禁止让每个拆分块复用整块外包矩形。Docling 通道对拆分 item 也用 `parsers/lineboxes.py` 的文本对齐取行级矩形，对不上时回退 item bbox。
+- 文件名含 `.ocr.pdf` 的扫描产物使用更细的分块（`OCR_CHUNK_MAX_CHARS`，默认 120 字），让引用只覆盖几行；普通 PDF 仍用 450 字。改这个值后要重新解析已有资料才生效。
 - Chunk 的 API 字段名保持不变：`id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；`id` 形如 `{doc_id}_p{page}_{序号}`。EPUB Chunk 额外带 `cfi`（EPUB CFI 定位）与 `heading`（所在章节标题），`page` 为章节序号。
 - 前端高亮、引用跳转和缩放对齐都依赖这个结构；改坐标定义等于破坏核心卖点。
 - Chunk 现存于 SQLite `chunks` 表，不再写 `chunks.json` / `meta.json`。旧目录在启动时自动导入一次，不原地改写旧 JSON。
