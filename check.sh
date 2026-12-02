@@ -14,22 +14,21 @@ fail() {
 
 [ -x "$PYTHON" ] || fail "缺少后端虚拟环境：$PYTHON
   先运行：
-    python3 -m venv backend/.venv
-    backend/.venv/bin/pip install -r backend/requirements.txt
-    backend/.venv/bin/pip install -r backend/requirements-dev.txt"
+    cd backend && uv sync"
 
 [ -d "$FRONTEND/node_modules" ] || fail "缺少前端依赖：$FRONTEND/node_modules
   先运行：
     cd frontend && npm ci   # 没有 lock 文件时改用 npm install"
 
-[ -d "$ROOT/backend/tests" ] || fail "缺少后端测试目录：$ROOT/backend/tests
-  需要 pytest 用例与 backend/tests/fixtures/reader-smoke.pdf。"
-
 printf '\n==> [1/5] 后端测试（pytest）\n'
 (cd "$ROOT/backend" && .venv/bin/python -m pytest tests -q)
 
-printf '\n==> [2/5] 后端依赖一致性（pip check）\n'
-(cd "$ROOT/backend" && .venv/bin/python -m pip check)
+printf '\n==> [2/5] 后端依赖一致性（uv pip check）\n'
+if command -v uv >/dev/null 2>&1; then
+  (cd "$ROOT/backend" && uv pip check --python .venv/bin/python)
+else
+  printf '  未安装 uv，跳过依赖一致性检查。\n'
+fi
 
 printf '\n==> [3/5] 前端类型检查（npm run typecheck）\n'
 (cd "$FRONTEND" && npm run typecheck)

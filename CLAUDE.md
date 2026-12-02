@@ -1,28 +1,34 @@
 # Project Rules — Just a Simple Reader
 
-本地单机「分栏溯源阅读器」。改动前先读完本文件；这里写的是不能被顺手改坏的契约。
+本地「分栏溯源阅读器」，也是「个人 AI 学习助手」的阅读与检索主干。改动前先读完本文件；这里写的是不能被顺手改坏的契约。
 
 ## 常用命令
 
 ```bash
-# 生产式启动：先构建前端，再由 FastAPI 同时服务页面与 API
+# 生产式启动：构建前端，再同时拉起 FastAPI、解析 Worker，并服务页面与 API
 ./start.sh
 
-# 开发模式：Vite 5173 + FastAPI 8000
+# 开发模式：Vite 5173 + FastAPI 8000 + Worker
 ./dev.sh
 
-# 最小回归检查：后端 pytest + pip check + 前端 typecheck/build
+# 最小回归检查：后端 pytest + 依赖一致性 + 前端 typecheck/build
 ./check.sh
 
 # 仅后端测试
-cd backend && .venv/bin/python -m pytest tests -q
+cd backend && uv run pytest tests -q
+
+# 仅解析 Worker（API 已由别处启动时）
+cd backend && uv run python -m app.worker
 
 # 仅前端检查
 cd frontend && npm run typecheck && npm run build
 ```
 
-- 数据目录：`backend/data/docs/`，是**可重建缓存**，不提交 Git。
-- 依赖锁：`frontend/package-lock.json`、`backend/requirements.lock`；升级依赖必须同步更新锁文件。
+- 依赖由 uv 管理：`backend/pyproject.toml` + `backend/uv.lock` 是真相源。API 运行时依赖与 Worker 依赖（`worker` 组，含 Docling）分组声明。
+- 数据目录 `backend/data/`，全部**不提交 Git**：
+  - `docs/<doc_id>/source.pdf` 或 `source.epub`：上传的原始文件。
+  - `app.db`：SQLite（WAL）。文档、Chunk、标注、任务队列的真相源。
+  - `lancedb/`：检索索引，可随时由 `app.db` 重建。
 - 测试样例：`backend/tests/fixtures/reader-smoke.pdf`；不要修改它而不更新测试。
 
 ## 架构契约（DO NOT BREAK）
@@ -31,18 +37,21 @@ cd frontend && npm run typecheck && npm run build
 
 - 所有 `bboxes` 坐标以页面左上角为原点，按页面宽高归一化到 `0.0 ~ 1.0`，保留 4 位小数。
 - 一个 Chunk 的每个原始文本块保留一个独立矩形；**绝不能**把双栏内容合并成一个跨栏大矩形。
-- Chunk 只在页内合并，不跨页。抽取只使用 `page.get_text("blocks")` 的文本块（`block_type == 0`）。
-- `chunks.json` 的字段名保持向后兼容：`id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`。
+- Chunk 只在页内合并，不跨页。PDF 快速通道只使用 `page.get_text("blocks")` 的文本块（`block_type == 0`）。
+- Chunk 的 API 字段名保持不变：`id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；`id` 形如 `{doc_id}_p{page}_{序号}`。EPUB Chunk 额外带 `cfi`（EPUB CFI 定位）与 `heading`（所在章节标题），`page` 为章节序号。
 - 前端高亮、引用跳转和缩放对齐都依赖这个结构；改坐标定义等于破坏核心卖点。
+- Chunk 现存于 SQLite `chunks` 表，不再写 `chunks.json` / `meta.json`。旧目录在启动时自动导入一次，不原地改写旧 JSON。
 
 ### 2. 文档元数据与资料类型
 
-- `meta.json` 关键字段：`id`、`name`、`kind`、`pages`、`chunk_count`、`size`、`created_at`。
-- `kind` 只允许 `textbook` / `reference`，缺失时按 `textbook` 兼容读取。
+- 文档元数据关键字段：`id`、`name`、`kind`、`format`、`pages`、`chunk_count`、`size`、`created_at`、`status`、`error`。
+- `kind` 只允许 `textbook` / `reference`，缺失时按 `textbook` 兼容读取。`format` 只允许 `pdf` / `epub`。
+- `status` 取 `queued`（已入队）→ `parsing`（解析中）→ `ready`；失败为 `failed`，原因写入 `error`。只有 `ready` 的资料参与问答与检索。
 - 颜色契约：
   - `textbook` → 引用角标与高亮框 `#2563EB`（蓝）
   - `reference` → 引用角标与高亮框 `#D97706`（琥珀橙）
-- 原始 PDF 保存为每个文档目录下的 `source.pdf`；不要依赖外部数据库。
+- 原始文件保存为每个文档目录下的 `source.pdf` / `source.epub`。
+- 存储只有嵌入式本地文件：SQLite + LanceDB。不要引入需要单独部署的数据库服务。
 - 资料库的“勾选”决定检索范围；“当前展示”是独立状态。点击跨文档引用时必须自动切换展示文档、保留聊天记录并定位高亮。
 
 ### 3. `/api/chat` SSE 协议
@@ -57,42 +66,73 @@ citations → delta* → (error?) → done
 - 文本增量使用 `delta`；失败时可以在已输出内容后发 `error`；最后仍必须发 `done`。
 - 禁止改变事件顺序、字段名或把引用映射拆成另一个接口；前端流解析器和 [c1] 角标依赖这个协议。
 - 请求使用 `doc_ids` 表示勾选范围；`doc_id` 仅保留单资料兼容。Snip 使用可选字段 `image_base64`、`page`、`page_text`、`snip_doc_id`。
-- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。不要记录 API Key。
-- `POST /api/documents` 使用 multipart `file` + `kind`；`kind` 的取值和持久化字段不要改名。其余文档 / 文件读取接口保持现状。
+- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
+- `POST /api/documents` 使用 multipart `file` + `kind`；`kind` 的取值和持久化字段不要改名。上传接口只落盘并入队，立即返回 `status: "queued"` 的元数据，不同步解析。
 
-### 4. PDF 渲染与离线资源
+### 4. 任务队列与 Worker
 
-- `pdfjs-dist` worker 必须通过 Vite 从本地包导入（`pdf.worker.min.mjs?url`）；**禁止 CDN**。
-- 扫描版 OCR 是 `tools/ocr/` 下的**可选离线工具**；禁止把 PaddleOCR/PaddlePaddle 导入 FastAPI 运行时或写入主 requirements。OCR 产物是普通可检索 PDF，公式仍走 Snip。
+- 文档解析、向量化、重建索引一律不在 API 进程里执行；唯一入口是 SQLite `jobs` 表 + `app.worker`。
+- Worker 是独立子进程；每个重型任务再放进单独的子进程运行，单个损坏文件崩溃或内存溢出不能拖垮 Worker，更不能影响 API。
+- 任务必须可重入：同一文档同一类型的待处理任务只存在一条；失败重试从 `checkpoint` 续跑，已完成的部分不重做。
+- 任务失败要把可读的原因写进 `documents.error`，不能留下永远 `parsing` 的资料。
+- `./start.sh` / `./dev.sh` 必须同时拉起 Worker；API 进程要能通过心跳判断 Worker 是否在线并告诉前端。
+- Docling、torch 等重型依赖只属于 `worker` 依赖组；**禁止**在 `app.main` 的导入路径里出现它们。
+
+### 5. 检索
+
+- 主通道是 LanceDB 全文检索，分词器固定 `base_tokenizer="icu"`；配置了向量模型时升级为「向量 + 全文 + RRF」混合检索。
+- 未配置向量模型时必须照常可用（纯全文）；中文双字词（如「梯度」「周末」）必须能命中，这是回归测试项。
+- LanceDB 不可用或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种 Chunk 结构、同样的 Top-6 顺序语义。
+- LanceDB 默认会把读句柄钉在旧版本；任何读取前必须 `checkout_latest()`，否则 Worker 刚写入的内容搜不到。
+- 向量模型不配置就不产生任何向量调用；更换向量模型（维度或名称变化）后旧向量全部作废并重建。
+
+### 6. PDF / EPUB 渲染与离线资源
+
+- `pdfjs-dist` worker 必须通过 Vite 从本地包导入（`pdf.worker.min.mjs?url`）；**禁止 CDN**。EPUB 使用 foliate-js，内容必须留在它自带的沙箱 iframe 里，**禁止**同时开启 `allow-scripts` 与 `allow-same-origin`。
+- 扫描版 OCR 是 `tools/ocr/` 下的**可选离线工具**；禁止把 PaddleOCR/PaddlePaddle 导入 FastAPI 运行时或写入主依赖。OCR 产物是普通可检索 PDF，公式仍走 Snip。
 - CMap、标准字体、WASM、ICC 资源由 `frontend/scripts/copy-pdf-assets.mjs` 复制到 `frontend/public/pdfjs/`，运行时只走本地静态服务。
 - 页面以 `<canvas>` 渲染，高亮层用归一化百分比叠加；缩放后 overlay 必须与 canvas 同步，不能出现坐标漂移。
+- 视口缓冲区之外的页面必须卸载画布并释放位图（宽高置 0）；切换或关闭文档时必须销毁 PDF 文档实例。
 - 不要换成 `react-pdf-highlighter` 或引入外部 PDF 查看器。
 
-### 5. Snip-to-Ask
+### 7. 定位标注（W3C Web Annotation）
+
+- 每条 Chunk 的定位信息按 W3C Web Annotation Data Model 的 selector 组织，存 SQLite `chunks.selectors_json`；用户手动高亮存 `annotations` 表，整条注解 JSON 原样保存。
+- PDF：`FragmentSelector`（`page=N`，`conformsTo` RFC 3778）+ `SVGSelector`（viewBox `0 0 1000 1000` 的归一化矩形）。
+- EPUB：`FragmentSelector`（`epubcfi(...)`，`conformsTo` EPUB CFI 规范）。
+- **每条定位都必须冗余保存 `TextQuoteSelector`**（`exact` + `prefix` + `suffix`）；CFI 或版面失效时，前端用引文在章节内重新定位高亮。
+- 不要给不同格式各建一套互不兼容的标注结构。
+
+### 8. Snip-to-Ask
 
 - 裁剪必须来自当前页已渲染的 canvas，输出原始 PNG Base64（不带 `data:` 前缀）；同时提取整页文字。
 - 前端发送 `image_base64`、`page`、`page_text`、`snip_doc_id`、`question`；后端用 OpenAI Vision 的 `image_url` 消息与页面文字一起发给模型。
 - 图片只随请求使用，不写入后端磁盘；不要悄悄改成持久化图片库。
 - Snip 需要视觉模型；错误服务端返回清晰错误，不让前端崩溃。
 
-### 6. Markdown 引用与复制卡片
+### 9. Markdown 引用、复制卡片与图表
 
 - Markdown 里的 `[c1]` 必须渲染为可悬停预览、可点击跳转、可键盘聚焦的角标；流式未闭合的 `[c` 不能报错或闪烁。
 - 引用角标、标点和流式光标的行为视为 UI 契约；改动后必须测试流式、Hover Peek、点击跳转。
 - “复制 Markdown 卡片”只在浏览器端生成，来源清单只包含本次回答实际引用到的 `[cN]`；格式保持 `> [!quote]` callout。不要加编辑器。
+- 思维导图用 ```markmap 代码围栏，流程/时序/状态图用 ```mermaid 代码围栏；两者都由本地打包的库渲染，不走 CDN。
+- Mermaid 固定 `securityLevel: 'strict'`、`startOnLoad: false`；渲染前清空容器旧 SVG。**禁止** `securityLevel: 'loose'`。
+- 流式输出期间未闭合的图表围栏只显示占位，**绝不**对半截代码调用解析。
+- Mermaid 渲染顺序固定：首词必须是合法图类型 → 解析 → 失败则把源码和报错交给轻量模型修复一次 → 仍失败则显示源码并可手动重试。
 - `localStorage` 只存 API 配置和上次展示文档；不要把 API Key 写入仓库或后端数据。
 
 ## 迭代纪律
 
 - 只修改当前任务严格需要的文件；加后端逻辑时不要顺手重写不相关 UI。
 - 每个可用状态提交一次。较大功能先开分支；连续 2–3 次修不好就回到干净提交，换清晰描述重来，不在烂补丁上继续叠。
-- 涉及坐标、SSE、缩放或引用链路的改动：先跑 `./check.sh`，再手测：
-  1. 上传 `backend/tests/fixtures/reader-smoke.pdf`；
+- 涉及坐标、SSE、缩放、引用链路、检索或 Worker 的改动：先跑 `./check.sh`，再手测：
+  1. 上传 `backend/tests/fixtures/reader-smoke.pdf`，等到资料状态变为可用；
   2. 将 PDF 放大到约 150%，点击 `[c1]`，确认高亮框与段落对齐；
-  3. 刷新浏览器，确认已上传资料列表和 API 设置仍在；
-  4. 涉及 Snip/多资料/复制时，再走对应路径。
+  3. 搜一个中文双字词，确认能命中；
+  4. 刷新浏览器，确认已上传资料列表和 API 设置仍在；
+  5. 涉及 Snip/多资料/复制/图表/EPUB 时，再走对应路径。
 - 单文件过大或 AI 频繁改错时，单独开“纯重构”任务，明确禁止新增功能。
-- 数据 schema 变更必须有兼容读取或迁移说明；否则把 `backend/data/docs` 当缓存清空并重新导入，不能静默破坏旧 JSON。
-- 新增依赖必须更新锁文件并通过离线/本地资源检查；不要新增 CDN、Docker、外部数据库、向量数据库或服务端会话存储。
+- 数据 schema 变更走 `app.db.py` 里的版本迁移；旧 JSON 只导入不迁移改写。不能静默破坏已有资料。
+- 新增依赖必须更新锁文件并通过离线/本地资源检查；不要新增 CDN、Docker、独立数据库服务或服务端会话存储。
 - 不提交 `backend/data/`、`.env`、`node_modules/`、`dist/`、缓存、`__pycache__`、测试临时文件。
 - 保持冷启动即可用：`./start.sh` 是最终入口；不要让测试或开发进程成为运行前提。
