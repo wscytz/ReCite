@@ -319,7 +319,12 @@ export default function App() {
   useEffect(() => {
     refreshReviewBadge()
     const timer = window.setInterval(refreshReviewBadge, 60_000)
-    return () => window.clearInterval(timer)
+    const onChange = () => refreshReviewBadge()
+    window.addEventListener('review-cards-changed', onChange)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('review-cards-changed', onChange)
+    }
   }, [refreshReviewBadge])
 
   const handleSnip = useCallback((attachment: SnipAttachment) => {

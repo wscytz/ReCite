@@ -27,7 +27,7 @@ const PALETTE = ['#2563EB', '#D97706', '#2F6B43', '#7C3AED']
 const AXIS_COLOR = '#6F6F6A'
 const SPLIT_COLOR = '#EEEDE9'
 
-function buildOption(spec: ChartSpec): EChartsCoreOption {
+function buildOption(spec: ChartSpec, colors: string[]): EChartsCoreOption {
   const title = spec.title
     ? {
         text: spec.title,
@@ -39,7 +39,7 @@ function buildOption(spec: ChartSpec): EChartsCoreOption {
 
   if (spec.type === 'pie') {
     return {
-      color: PALETTE,
+      color: colors,
       animationDuration: 350,
       title,
       tooltip: { trigger: 'item' },
@@ -64,8 +64,12 @@ function buildOption(spec: ChartSpec): EChartsCoreOption {
     }
   }
 
+  const allIntegers = spec.series.every((series) =>
+    series.data.every((value) => Number.isInteger(value)),
+  )
+
   return {
-    color: PALETTE,
+    color: colors,
     animationDuration: 350,
     title,
     tooltip: { trigger: 'axis' },
@@ -96,6 +100,7 @@ function buildOption(spec: ChartSpec): EChartsCoreOption {
       nameTextStyle: { fontSize: 10, color: AXIS_COLOR },
       axisLabel: { fontSize: 10, color: AXIS_COLOR },
       splitLine: { lineStyle: { color: SPLIT_COLOR } },
+      minInterval: allIntegers ? 1 : undefined,
     },
     series: spec.series.map((series) => ({
       name: series.name,
@@ -115,11 +120,13 @@ function buildOption(spec: ChartSpec): EChartsCoreOption {
 
 interface ChartBlockProps {
   spec: ChartSpec
+  palette?: string[]
 }
 
-export function ChartBlock({ spec }: ChartBlockProps) {
+export function ChartBlock({ spec, palette }: ChartBlockProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<EChartsType | null>(null)
+  const colors = palette && palette.length > 0 ? palette : PALETTE
 
   useEffect(() => {
     const element = containerRef.current
@@ -142,8 +149,8 @@ export function ChartBlock({ spec }: ChartBlockProps) {
     if (!chart) {
       return
     }
-    chart.setOption(buildOption(spec), { notMerge: true })
-  }, [spec])
+    chart.setOption(buildOption(spec, colors), { notMerge: true })
+  }, [spec, colors])
 
   const label = [
     spec.title ?? '统计图',

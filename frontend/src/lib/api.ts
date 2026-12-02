@@ -1,6 +1,7 @@
 import type {
   Annotation,
   ApiSettings,
+  CardSource,
   CardStatus,
   ChatMode,
   CitationMap,
@@ -9,6 +10,7 @@ import type {
   DocumentMeta,
   MaterialKind,
   ReviewCard,
+  ReviewStats,
   ReviewSummary,
   ServerStatus,
   SnipAttachment,
@@ -336,6 +338,24 @@ export async function repairDiagram(
   return body.repaired
 }
 
+export async function createCard(payload: {
+  front: string
+  back: string
+  source?: CardSource
+  status?: 'pending' | 'active'
+}): Promise<ReviewCard> {
+  const response = await fetch(`${API_BASE}/api/cards`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { card: ReviewCard }
+  return body.card
+}
+
 export async function listCards(status?: CardStatus): Promise<ReviewCard[]> {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   const response = await fetch(`${API_BASE}/api/cards${query}`)
@@ -418,6 +438,16 @@ export async function fetchReviewSummary(): Promise<ReviewSummary> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as ReviewSummary
+}
+
+export async function fetchReviewStats(days = 30): Promise<ReviewStats> {
+  const response = await fetch(
+    `${API_BASE}/api/review/stats?days=${encodeURIComponent(String(days))}`,
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ReviewStats
 }
 
 export async function updateDeck(

@@ -1,19 +1,47 @@
 import { useState } from 'react'
-import { Check, ListChecks, X } from 'lucide-react'
+import { BookPlus, Check, ListChecks, X } from 'lucide-react'
+import { createCard } from '../lib/api'
 import type { QuizSpec } from '../lib/declarative'
+import type { CardSource } from '../types'
 
 interface QuizCardProps {
   spec: QuizSpec
+  source?: CardSource
 }
 
 function optionLabel(index: number): string {
   return String.fromCharCode(65 + index)
 }
 
-export function QuizCard({ spec }: QuizCardProps) {
+export function QuizCard({ spec, source }: QuizCardProps) {
   const [selected, setSelected] = useState<number | null>(null)
   const [checked, setChecked] = useState(false)
+  const [saveState, setSaveState] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle')
   const correct = checked && selected === spec.answer
+
+  const addToReview = async () => {
+    if (saveState === 'saving' || saveState === 'saved') {
+      return
+    }
+    setSaveState('saving')
+    try {
+      const back = `正确答案：${spec.options[spec.answer]}${
+        spec.explanation ? `\n\n${spec.explanation}` : ''
+      }`
+      await createCard({
+        front: spec.question,
+        back,
+        source,
+        status: 'pending',
+      })
+      setSaveState('saved')
+      window.dispatchEvent(new Event('review-cards-changed'))
+    } catch {
+      setSaveState('error')
+    }
+  }
 
   const reset = () => {
     setSelected(null)
@@ -120,6 +148,34 @@ export function QuizCard({ spec }: QuizCardProps) {
             {spec.explanation}
           </p>
         ) : null}
+
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line/70 pt-2">
+          <button
+            type="button"
+            onClick={addToReview}
+            disabled={saveState === 'saving' || saveState === 'saved'}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:cursor-default disabled:opacity-60"
+          >
+            <BookPlus size={11} aria-hidden="true" />
+            {saveState === 'saving'
+              ? '加入中…'
+              : saveState === 'saved'
+                ? '已加入待审'
+                : saveState === 'error'
+                  ? '重试加入'
+                  : '加入复习'}
+          </button>
+          {saveState === 'saved' ? (
+            <span className="text-[10.5px] text-[#2F6B43]">
+              已进入待审收件箱，可在「复习」中审核
+            </span>
+          ) : null}
+          {saveState === 'error' ? (
+            <span className="text-[10.5px] text-[#983434]">
+              加入失败，请稍后重试
+            </span>
+          ) : null}
+        </div>
       </div>
     </figure>
   )

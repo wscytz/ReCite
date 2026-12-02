@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Check, RotateCcw, X } from 'lucide-react'
 import {
   deleteCard,
   fetchReviewQueue,
+  fetchReviewStats,
   fetchReviewSummary,
   listCards,
   rateCard,
@@ -10,7 +11,12 @@ import {
   updateCard,
   updateDeck,
 } from '../lib/api'
-import type { ReviewCard, ReviewSummary } from '../types'
+import type { ChartSpec } from '../lib/declarative'
+import type { ReviewCard, ReviewStats, ReviewSummary } from '../types'
+
+const ChartBlock = lazy(() =>
+  import('./ChartBlock').then((module) => ({ default: module.ChartBlock })),
+)
 
 interface ReviewDialogProps {
   open: boolean
@@ -18,7 +24,9 @@ interface ReviewDialogProps {
   onChanged: () => void
 }
 
-type Tab = 'inbox' | 'review'
+type Tab = 'inbox' | 'review' | 'stats'
+
+const RATING_PALETTE = ['#983434', '#D97706', '#2563EB', '#2F6B43']
 
 const RATING_OPTIONS = [
   { rating: 1 as const, label: '重来', className: 'border-[#E7C6C6] bg-[#FFF7F7] text-[#983434] hover:bg-[#FBEAEA]' },
@@ -56,11 +64,36 @@ function daysUntil(examDate: string | null): number | null {
   return Math.round((exam.getTime() - today.getTime()) / 86_400_000)
 }
 
+function StatTile({
+  label,
+  value,
+  suffix,
+}: {
+  label: string
+  value: number | string
+  suffix?: string
+}) {
+  return (
+    <div className="rounded-md border border-line bg-[#FCFCFA] px-2.5 py-2">
+      <p className="text-[9.5px] tracking-[0.04em] text-[#6F6F6A]">{label}</p>
+      <p className="mt-0.5 font-mono text-[16px] tabular-nums text-ink">
+        {value}
+        {suffix ? (
+          <span className="ml-0.5 text-[10px] font-normal text-muted">
+            {suffix}
+          </span>
+        ) : null}
+      </p>
+    </div>
+  )
+}
+
 export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
   const [tab, setTab] = useState<Tab>('inbox')
   const [summary, setSummary] = useState<ReviewSummary | null>(null)
   const [pending, setPending] = useState<ReviewCard[]>([])
   const [queue, setQueue] = useState<ReviewCard[]>([])
+  const [stats, setStats] = useState<ReviewStats | null>(null)
   const [edits, setEdits] = useState<Record<string, { front: string; back: string }>>({})
   const [examDate, setExamDate] = useState('')
   const [revealed, setRevealed] = useState(false)
@@ -69,14 +102,16 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
   const [error, setError] = useState<string | null>(null)
 
   const refresh = async () => {
-    const [nextSummary, nextPending, nextQueue] = await Promise.all([
+    const [nextSummary, nextPending, nextQueue, nextStats] = await Promise.all([
       fetchReviewSummary(),
       listCards('pending'),
       fetchReviewQueue(),
+      fetchReviewStats(30),
     ])
     setSummary(nextSummary)
     setPending(nextPending)
     setQueue(nextQueue)
+    setStats(nextStats)
     setExamDate(nextSummary.decks[0]?.exam_date ?? '')
     setEdits((current) => {
       const next: Record<string, { front: string; back: string }> = {}
@@ -132,6 +167,42 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
     return Math.round(deck.readiness * 100)
   }, [deck])
   const examDays = daysUntil(deck?.exam_date ?? null)
+
+  const dailySpec = useMemo<ChartSpec | null>(() => {
+    if (!stats) {
+      return null
+    }
+    return {
+      type: 'bar',
+      title: `近 ${stats.days} 天复习`,
+      x: stats.daily.map((day) => day.date.slice(5)),
+      series: [
+        { name: '重来', data: stats.daily.map((day) => day.again) },
+        { name: '困难', data: stats.daily.map((day) => day.hard) },
+        { name: '良好', data: stats.daily.map((day) => day.good) },
+        { name: '简单', data: stats.daily.map((day) => day.easy) },
+      ],
+      yLabel: '次',
+    }
+  }, [stats])
+
+  const forecastSpec = useMemo<ChartSpec | null>(() => {
+    if (!stats) {
+      return null
+    }
+    return {
+      type: 'bar',
+      title: '未来 7 天到期',
+      x: stats.forecast.map((day) => day.date.slice(5)),
+      series: [{ name: '到期', data: stats.forecast.map((day) => day.due) }],
+      yLabel: '张',
+    }
+  }, [stats])
+
+  const retentionLabel =
+    stats && stats.retention !== null
+      ? `${Math.round(stats.retention * 100)}%`
+      : '—'
 
   const run = async (action: () => Promise<void>) => {
     if (busy) {
@@ -238,6 +309,7 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
             [
               { value: 'inbox', label: `待审收件箱 ${pending.length}` },
               { value: 'review', label: `今日复习 ${queue.length}` },
+              { value: 'stats', label: '统计' },
             ] as const
           ).map((option) => (
             <button
@@ -343,6 +415,48 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
                 })}
               </div>
             )
+          ) : tab === 'stats' ? (
+            <div className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <StatTile
+                  label={`近 ${stats?.days ?? 30} 天复习`}
+                  value={stats?.reviews_in_window ?? 0}
+                  suffix="次"
+                />
+                <StatTile label="记得率" value={retentionLabel} />
+                <StatTile label="活跃卡片" value={stats?.active_cards ?? 0} suffix="张" />
+                <StatTile label="今日到期" value={stats?.due_today ?? 0} suffix="张" />
+              </div>
+
+              {!stats ? (
+                <p className="py-8 text-center text-[11.5px] text-muted">
+                  正在读取统计…
+                </p>
+              ) : stats.reviews_in_window === 0 ? (
+                <p className="py-8 text-center text-[11.5px] text-muted">
+                  还没有复习记录。完成一次复习后，这里会出现每日复习量与到期预测。
+                </p>
+              ) : (
+                <Suspense
+                  fallback={
+                    <div className="rounded-md border border-line bg-[#FAFAF8] px-2.5 py-3 text-[11px] text-muted">
+                      正在加载统计图…
+                    </div>
+                  }
+                >
+                  {dailySpec ? (
+                    <ChartBlock spec={dailySpec} palette={RATING_PALETTE} />
+                  ) : null}
+                  {forecastSpec ? (
+                    <ChartBlock spec={forecastSpec} palette={['#2563EB']} />
+                  ) : null}
+                </Suspense>
+              )}
+
+              <p className="text-[10px] leading-4 text-[#7C7C77]">
+                记得率 = 良好 + 简单 占有效复习的比例；撤销的记录仍计入活动量，但不计入记得率。到期预测按本地日历日统计。
+              </p>
+            </div>
           ) : currentCard ? (
             <div className="mx-auto flex max-w-xl flex-col items-stretch gap-4 py-2">
               <article className="rounded-lg border border-line bg-[#FCFCFA] p-4">

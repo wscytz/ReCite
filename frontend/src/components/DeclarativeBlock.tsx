@@ -1,5 +1,6 @@
 import { Suspense, lazy, useMemo } from 'react'
 import { parseDeclarative } from '../lib/declarative'
+import type { CardSource } from '../types'
 import { CompareTable } from './CompareTable'
 import { QuizCard } from './QuizCard'
 
@@ -11,9 +12,14 @@ const ChartBlock = lazy(() =>
 interface DeclarativeBlockProps {
   kind: string
   source: string
+  citationSource?: CardSource
 }
 
-export function DeclarativeBlock({ kind, source }: DeclarativeBlockProps) {
+export function DeclarativeBlock({
+  kind,
+  source,
+  citationSource,
+}: DeclarativeBlockProps) {
   const parsed = useMemo(
     () => parseDeclarative(kind, source),
     [kind, source],
@@ -50,5 +56,5 @@ export function DeclarativeBlock({ kind, source }: DeclarativeBlockProps) {
     return <CompareTable spec={parsed.spec} />
   }
 
-  return <QuizCard spec={parsed.spec} />
+  return <QuizCard spec={parsed.spec} source={citationSource} />
 }

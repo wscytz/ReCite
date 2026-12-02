@@ -1,8 +1,14 @@
 import ReactMarkdown, { type Components } from 'react-markdown'
-import { Suspense, isValidElement, lazy } from 'react'
+import { Suspense, isValidElement, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { citationKeyFromHref, prepareMarkdown } from '../lib/markdown'
-import type { ApiSettings, Chunk, CitationMap, MaterialKind } from '../types'
+import type {
+  ApiSettings,
+  CardSource,
+  Chunk,
+  CitationMap,
+  MaterialKind,
+} from '../types'
 import { CitationBadge } from './CitationBadge'
 
 // Mermaid and Markmap are large; they load only when a diagram is rendered.
@@ -66,6 +72,20 @@ export function MarkdownAnswer({
   settings,
   onJump,
 }: MarkdownAnswerProps) {
+  const citationSource = useMemo<CardSource | undefined>(() => {
+    const chunk = Object.values(citations)[0]
+    if (!chunk) {
+      return undefined
+    }
+    return {
+      chunk_id: chunk.id,
+      doc_id: chunk.doc_id,
+      doc_name: chunk.doc_name,
+      page: chunk.page,
+      quote: chunk.text.slice(0, 400),
+    }
+  }, [citations])
+
   const components: Components = {
     a({ href, children }) {
       const key = citationKeyFromHref(href)
@@ -174,7 +194,11 @@ export function MarkdownAnswer({
                   </pre>
                 }
               >
-                <DeclarativeBlock kind={kind} source={source} />
+                <DeclarativeBlock
+                  kind={kind}
+                  source={source}
+                  citationSource={citationSource}
+                />
               </Suspense>
             )
           }

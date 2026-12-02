@@ -196,6 +196,33 @@ export interface ReviewSummary {
   generated_at: string
 }
 
+export interface ReviewDaily {
+  date: string
+  again: number
+  hard: number
+  good: number
+  easy: number
+  total: number
+}
+
+export interface ReviewForecastDay {
+  date: string
+  due: number
+}
+
+export interface ReviewStats {
+  days: number
+  start: string
+  end: string
+  daily: ReviewDaily[]
+  ratings: { again: number; hard: number; good: number; easy: number }
+  reviews_in_window: number
+  retention: number | null
+  active_cards: number
+  due_today: number
+  forecast: ReviewForecastDay[]
+}
+
 export interface HighlightTarget {
   chunk: Chunk
   nonce: number
