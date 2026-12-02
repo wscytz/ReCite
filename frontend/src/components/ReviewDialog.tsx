@@ -9,7 +9,9 @@ import {
   X,
 } from 'lucide-react'
 import {
+  createDeck,
   deleteCard,
+  deleteDeck,
   fetchChunk,
   fetchReviewQueue,
   fetchReviewStats,
@@ -37,6 +39,7 @@ interface ReviewDialogProps {
 type Tab = 'inbox' | 'review' | 'stats'
 
 const RATING_PALETTE = ['#983434', '#D97706', '#2563EB', '#2F6B43']
+const DEFAULT_DECK_ID = 'default'
 
 const RATING_OPTIONS = [
   { rating: 1 as const, label: '重来', className: 'border-[#E7C6C6] bg-[#FFF7F7] text-[#983434] hover:bg-[#FBEAEA]' },
@@ -144,6 +147,8 @@ export function ReviewDialog({
   const [pending, setPending] = useState<ReviewCard[]>([])
   const [queue, setQueue] = useState<ReviewCard[]>([])
   const [stats, setStats] = useState<ReviewStats | null>(null)
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null)
+  const [newDeckName, setNewDeckName] = useState('')
   const [edits, setEdits] = useState<Record<string, { front: string; back: string }>>({})
   const [examDate, setExamDate] = useState('')
   const [revealed, setRevealed] = useState(false)
@@ -151,18 +156,28 @@ export function ReviewDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const refresh = async () => {
-    const [nextSummary, nextPending, nextQueue, nextStats] = await Promise.all([
-      fetchReviewSummary(),
+  const refresh = async (preferredDeckId?: string) => {
+    const nextSummary = await fetchReviewSummary()
+    const targetDeckId =
+      preferredDeckId &&
+      nextSummary.decks.some((item) => item.id === preferredDeckId)
+        ? preferredDeckId
+        : selectedDeckId &&
+            nextSummary.decks.some((item) => item.id === selectedDeckId)
+          ? selectedDeckId
+          : nextSummary.decks[0]?.id ?? null
+    const [nextPending, nextQueue, nextStats] = await Promise.all([
       listCards('pending'),
-      fetchReviewQueue(),
+      fetchReviewQueue(targetDeckId ?? undefined),
       fetchReviewStats(30),
     ])
     setSummary(nextSummary)
     setPending(nextPending)
     setQueue(nextQueue)
     setStats(nextStats)
-    setExamDate(nextSummary.decks[0]?.exam_date ?? '')
+    setSelectedDeckId(targetDeckId)
+    const targetDeck = nextSummary.decks.find((item) => item.id === targetDeckId)
+    setExamDate(targetDeck?.exam_date ?? '')
     setEdits((current) => {
       const next: Record<string, { front: string; back: string }> = {}
       for (const card of nextPending) {
@@ -209,7 +224,10 @@ export function ReviewDialog({
   }, [open, onClose])
 
   const currentCard = queue[0] ?? null
-  const deck = summary?.decks[0] ?? null
+  const deck =
+    summary?.decks.find((item) => item.id === selectedDeckId) ??
+    summary?.decks[0] ??
+    null
   const readiness = useMemo(() => {
     if (!deck || deck.readiness === null || deck.readiness === undefined) {
       return null
@@ -331,6 +349,60 @@ export function ReviewDialog({
       })
     })
 
+  const changeDeck = async (deckId: string) => {
+    if (busy || deckId === selectedDeckId) {
+      return
+    }
+    setSelectedDeckId(deckId)
+    const target = summary?.decks.find((item) => item.id === deckId)
+    setExamDate(target?.exam_date ?? '')
+    setBusy(true)
+    setError(null)
+    try {
+      setQueue(await fetchReviewQueue(deckId))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '无法读取该牌组。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const createDeckFromInput = async () => {
+    const name = newDeckName.trim()
+    if (!name || busy) {
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await createDeck(name)
+      setNewDeckName('')
+      await refresh(created.id)
+      onChanged()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '新建牌组失败。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeDeck = async () => {
+    if (!deck || deck.id === DEFAULT_DECK_ID || busy) {
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteDeck(deck.id)
+      await refresh()
+      onChanged()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '删除牌组失败。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!open) {
     return null
   }
@@ -449,6 +521,33 @@ export function ReviewDialog({
                         onJump={onJump ? jumpToSource : undefined}
                         busy={busy}
                       />
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <label
+                          htmlFor={`deck-${card.id}`}
+                          className="text-[10px] text-[#6F6F6A]"
+                        >
+                          牌组
+                        </label>
+                        <select
+                          id={`deck-${card.id}`}
+                          value={card.deck_id}
+                          disabled={busy}
+                          onChange={(event) =>
+                            void run(async () => {
+                              await updateCard(card.id, {
+                                deck_id: event.target.value,
+                              })
+                            })
+                          }
+                          className="h-6 rounded border border-line bg-white px-1 text-[10.5px] text-ink focus:border-accent/50 focus:outline-none"
+                        >
+                          {summary?.decks.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
@@ -645,45 +744,94 @@ export function ReviewDialog({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-[#FCFCFA] px-4 py-2.5">
-          <label
-            htmlFor="exam-date"
-            className="text-[11px] font-medium text-[#4A4A4A]"
-          >
-            考期
-          </label>
-          <input
-            id="exam-date"
-            type="date"
-            value={examDate}
-            onChange={(event) => setExamDate(event.target.value)}
-            className="h-7 rounded-md border border-line bg-white px-1.5 font-mono text-[11px] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => saveExam(false)}
-            className="h-7 rounded-md border border-line bg-white px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
-          >
-            保存
-          </button>
-          {deck?.exam_date ? (
+        <div className="shrink-0 border-t border-line bg-[#FCFCFA] px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="deck-select"
+              className="text-[11px] font-medium text-[#4A4A4A]"
+            >
+              牌组
+            </label>
+            <select
+              id="deck-select"
+              value={deck?.id ?? ''}
+              onChange={(event) => void changeDeck(event.target.value)}
+              disabled={busy || !summary}
+              className="h-7 rounded-md border border-line bg-white px-1.5 text-[11px] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+            >
+              {summary?.decks.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <input
+              value={newDeckName}
+              onChange={(event) => setNewDeckName(event.target.value)}
+              maxLength={80}
+              placeholder="新牌组名称"
+              className="h-7 w-28 rounded-md border border-line bg-white px-1.5 text-[11px] text-ink placeholder:text-[#9A9A95] focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+            />
+            <button
+              type="button"
+              disabled={!newDeckName.trim() || busy}
+              onClick={() => void createDeckFromInput()}
+              className="h-7 rounded-md border border-line bg-white px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
+            >
+              新建
+            </button>
+            {deck && deck.id !== DEFAULT_DECK_ID ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void removeDeck()}
+                className="h-7 rounded-md px-1.5 text-[11px] text-[#983434] transition-colors hover:bg-[#FFF3F3] disabled:opacity-40"
+              >
+                删除牌组
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="exam-date"
+              className="text-[11px] font-medium text-[#4A4A4A]"
+            >
+              考期
+            </label>
+            <input
+              id="exam-date"
+              type="date"
+              value={examDate}
+              onChange={(event) => setExamDate(event.target.value)}
+              className="h-7 rounded-md border border-line bg-white px-1.5 font-mono text-[11px] text-ink focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+            />
             <button
               type="button"
               disabled={busy}
-              onClick={() => saveExam(true)}
-              className="h-7 rounded-md px-1.5 text-[11px] text-[#7C7C77] transition-colors hover:text-[#983434] disabled:opacity-40"
+              onClick={() => saveExam(false)}
+              className="h-7 rounded-md border border-line bg-white px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] disabled:opacity-40"
             >
-              清除
+              保存
             </button>
-          ) : null}
-          <span className="ml-auto text-[10.5px] text-[#6F6F6A]">
-            {examDays === null
-              ? `目标保留率 ${Math.round((deck?.desired_retention ?? 0.85) * 100)}%`
-              : examDays >= 0
-                ? `距考试 ${examDays} 天 · 保留率 90% · 间隔上限 ${Math.max(1, Math.floor(examDays / 2))} 天`
-                : '考期已过'}
-          </span>
+            {deck?.exam_date ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => saveExam(true)}
+                className="h-7 rounded-md px-1.5 text-[11px] text-[#7C7C77] transition-colors hover:text-[#983434] disabled:opacity-40"
+              >
+                清除
+              </button>
+            ) : null}
+            <span className="ml-auto text-[10.5px] text-[#6F6F6A]">
+              {examDays === null
+                ? `目标保留率 ${Math.round((deck?.desired_retention ?? 0.85) * 100)}%`
+                : examDays >= 0
+                  ? `距考试 ${examDays} 天 · 保留率 90% · 间隔上限 ${Math.max(1, Math.floor(examDays / 2))} 天`
+                  : '考期已过'}
+            </span>
+          </div>
         </div>
       </div>
     </div>

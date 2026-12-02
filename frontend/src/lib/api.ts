@@ -378,7 +378,12 @@ export async function listCards(status?: CardStatus): Promise<ReviewCard[]> {
 
 export async function updateCard(
   cardId: string,
-  patch: { front?: string; back?: string; status?: CardStatus },
+  patch: {
+    front?: string
+    back?: string
+    status?: CardStatus
+    deck_id?: string
+  },
 ): Promise<ReviewCard> {
   const response = await fetch(`${API_BASE}/api/cards/${encodeURIComponent(cardId)}`, {
     method: 'PATCH',
@@ -433,8 +438,9 @@ export async function undoCardRating(cardId: string): Promise<ReviewCard> {
   return body.card
 }
 
-export async function fetchReviewQueue(): Promise<ReviewCard[]> {
-  const response = await fetch(`${API_BASE}/api/review/queue`)
+export async function fetchReviewQueue(deckId?: string): Promise<ReviewCard[]> {
+  const query = deckId ? `?deck_id=${encodeURIComponent(deckId)}` : ''
+  const response = await fetch(`${API_BASE}/api/review/queue${query}`)
   if (!response.ok) {
     throw new ApiError(await extractError(response), response.status)
   }
@@ -458,6 +464,29 @@ export async function fetchReviewStats(days = 30): Promise<ReviewStats> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as ReviewStats
+}
+
+export async function createDeck(name: string): Promise<Deck> {
+  const response = await fetch(`${API_BASE}/api/decks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { deck: Deck }
+  return body.deck
+}
+
+export async function deleteDeck(deckId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/decks/${encodeURIComponent(deckId)}`,
+    { method: 'DELETE' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
 }
 
 export async function updateDeck(
