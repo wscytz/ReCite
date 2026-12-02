@@ -526,7 +526,7 @@ function PodcastDialogInner({
                     <div className="flex h-full items-center justify-center">
                       <p className="max-w-[320px] text-center text-[11px] leading-5 text-[#9A9A95]">
                         {detail.status === 'queued' || detail.status === 'generating'
-                          ? '脚本生成后会显示在这里。'
+                          ? '音频生成后会显示逐句字幕。'
                           : '这期播客还没有可播放的时间轴。'}
                       </p>
                     </div>

@@ -80,6 +80,8 @@ def test_non_retryable_failure_fails_immediately() -> None:
     job_id = jobs.enqueue("parse", {"doc_id": "a"}, dedupe_key="parse:a", max_attempts=5)
     jobs.claim()
     assert jobs.fail(job_id, "文件损坏", retryable=False) == "failed"
+    stored = jobs.get(job_id)
+    assert stored is not None and stored.error == "文件损坏"
     with db.connect() as connection:
         assert connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] == "failed"
 
