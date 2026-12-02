@@ -17,7 +17,8 @@
 | 定位 | 每个分块与标注都带 W3C selector，并冗余保存 TextQuoteSelector。 |
 | 深学状态机 | 阶段固定 `diagnostic → scaffolding → retrieval_check → consolidation`（另有 `complete`）；尝试计数与答案封锁由后端维护；模型首行控制行 `<<TUTOR ...>>` 必须在流中剥离。 |
 | 交互实验沙箱 | 只有 ```artifact 围栏进沙箱；iframe 只开 `allow-scripts`；包装文档带零外联 CSP；父页面只处理来源匹配的 `artifact-resize` 消息，高度限制 120–900px。 |
-| 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。 |
+| 声明式组件 | 只有 ```chart / ```compare / ```quiz 进组件渲染；围栏内是严格 JSON，由 Zod `strictObject` 校验；不合法只显示错误与原始源码，禁止执行或半渲染。测验卡「加入复习」只创建 `pending` 卡片。 |
+| 复习统计 | `/api/review/stats` 的 `daily` / `ratings` 计入所有已发生复习（含撤销），`retention` 只计有效复习；日期按本地日历日分桶。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
 | 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
 
@@ -76,6 +77,7 @@ git reset --hard <good-sha>
 - [ ] 提一个会输出 ```mermaid / ```markmap 的问题（或让模型画图），图表应渲染；断网时 Mermaid 修复合乎预期地失败并显示源码。
 - [ ] 提一个「可调参交互实验」问题：artifact 应渲染为带「沙箱运行 · 无外联」条的面板，滑块/按钮可用；Network 中没有外部请求，控制台只出现预期的 CSP 拦截记录。
 - [ ] 提一个「统计图 + 对比表 + 测验卡」问题：三个组件都应渲染；测验可以检查答案并再试一次；故意让模型输出坏 JSON 时显示「组件数据未通过校验」而不是白屏或抛错。
+- [ ] 在测验卡点「加入复习」：收件箱应出现对应卡片；启用并评分一次后，「统计」里的复习量与记得率应更新。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 
@@ -117,6 +119,7 @@ find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 7. **深学状态不前进**：模型是否按首行输出 `<<TUTOR verdict=...>>`；没有控制行时后端按未判定处理，这是安全兜底。可先点「查看解析」继续，不要靠前端猜状态。
 8. **复习面板没有卡片**：只有深学答错或查看解析才会生成待审草稿；草稿要在收件箱保存并启用后才进入今日队列。
 9. **声明式组件显示原始 JSON**：围栏内不是合法 JSON 或字段不满足 schema；看提示里的字段路径（如 `x`、`series.0.data`），并检查模型是否把 `[cN]` 或注释写进了围栏。
+10. **统计页没有图**：没有复习记录时只显示提示，不渲染空图；至少评分一次后再看，或确认 `GET /api/review/stats` 的 `reviews_in_window` 大于 0。
 
 ## 不要在没有迁移方案时动的东西
 
