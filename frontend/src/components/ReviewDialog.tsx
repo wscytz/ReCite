@@ -149,6 +149,7 @@ export function ReviewDialog({
   const [stats, setStats] = useState<ReviewStats | null>(null)
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null)
   const [newDeckName, setNewDeckName] = useState('')
+  const [query, setQuery] = useState('')
   const [edits, setEdits] = useState<Record<string, { front: string; back: string }>>({})
   const [examDate, setExamDate] = useState('')
   const [revealed, setRevealed] = useState(false)
@@ -199,6 +200,7 @@ export function ReviewDialog({
           return
         }
         setRevealed(false)
+        setQuery('')
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -228,6 +230,15 @@ export function ReviewDialog({
     summary?.decks.find((item) => item.id === selectedDeckId) ??
     summary?.decks[0] ??
     null
+  const visiblePending = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) {
+      return pending
+    }
+    return pending.filter((card) =>
+      `${card.front}\n${card.back}`.toLowerCase().includes(needle),
+    )
+  }, [pending, query])
   const readiness = useMemo(() => {
     if (!deck || deck.readiness === null || deck.readiness === undefined) {
       return null
@@ -337,6 +348,45 @@ export function ReviewDialog({
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (!open || tab !== 'review') {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+      ) {
+        return
+      }
+      if (
+        currentCard &&
+        !revealed &&
+        (event.key === ' ' || event.key === 'Enter')
+      ) {
+        event.preventDefault()
+        setRevealed(true)
+        return
+      }
+      if (
+        currentCard &&
+        revealed &&
+        ['1', '2', '3', '4'].includes(event.key)
+      ) {
+        event.preventDefault()
+        void rate(Number(event.key) as 1 | 2 | 3 | 4)
+        return
+      }
+      if (event.key.toLowerCase() === 'u' && lastReviewed) {
+        event.preventDefault()
+        void undo()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, tab, currentCard, revealed, lastReviewed, busy, rate, undo])
 
   const saveExam = (clear: boolean) =>
     run(async () => {
@@ -481,7 +531,18 @@ export function ReviewDialog({
               </p>
             ) : (
               <div className="flex flex-col gap-3">
-                {pending.map((card) => {
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="搜索正面或背面…"
+                  className="h-7 w-full rounded-md border border-line bg-white px-2 text-[11px] text-ink placeholder:text-[#9A9A95] focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/10"
+                />
+                {visiblePending.length === 0 ? (
+                  <p className="py-6 text-center text-[11.5px] text-muted">
+                    没有匹配的卡片
+                  </p>
+                ) : (
+                  visiblePending.map((card) => {
                   const edit = edits[card.id] ?? { front: card.front, back: card.back }
                   return (
                     <article
@@ -577,7 +638,8 @@ export function ReviewDialog({
                       </div>
                     </article>
                   )
-                })}
+                  })
+                )}
               </div>
             )
           ) : tab === 'stats' ? (
@@ -703,6 +765,10 @@ export function ReviewDialog({
                   ))}
                 </div>
               )}
+
+              <p className="text-center text-[10px] text-[#9A9A95]">
+                空格显示答案 · 1–4 评分 · U 撤销
+              </p>
 
               <div className="flex items-center justify-between text-[10.5px] text-[#6F6F6A]">
                 <span>
