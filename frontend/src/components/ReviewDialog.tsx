@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Archive, Check, Download, RotateCcw, X } from 'lucide-react'
+import { Archive, Check, Download, Package, RotateCcw, X } from 'lucide-react'
 import {
   deleteCard,
   fetchReviewQueue,
@@ -474,9 +474,17 @@ export function ReviewDialog({ open, onClose, onChanged }: ReviewDialogProps) {
                   <Archive size={12} aria-hidden="true" />
                   下载完整备份 .zip
                 </a>
+                <a
+                  href="/api/export/cards.apkg"
+                  download
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
+                >
+                  <Package size={12} aria-hidden="true" />
+                  下载 Anki 卡片 .apkg
+                </a>
               </div>
               <p className="text-[10px] leading-4 text-[#7C7C77]">
-                备份包含 app.db 与原始资料；检索索引会在下次启动时重建。请妥善保管，不要上传到公开位置。
+                备份包含 app.db 与原始资料；检索索引会在下次启动时重建。APKG 只含已启用卡片的文本，调度状态留在本应用。请妥善保管，不要上传到公开位置。
               </p>
             </div>
           ) : currentCard ? (
