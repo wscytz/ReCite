@@ -378,6 +378,22 @@ def load_chunks_by_ids(chunk_ids: list[str]) -> dict[str, dict[str, Any]]:
     return found
 
 
+def load_chunk(chunk_id: str) -> dict[str, Any] | None:
+    """One chunk with its stored W3C selectors, for external readers."""
+
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT c.*, d.name AS doc_name FROM chunks c JOIN documents d ON d.id = c.doc_id"
+            " WHERE c.id = ?",
+            (chunk_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    chunk = _chunk_from_row(row)
+    chunk["selectors"] = json.loads(row["selectors_json"] or "[]")
+    return chunk
+
+
 def document_revision(doc_id: str) -> int:
     """Bumped whenever a document's chunks are rewritten; caches key on it."""
 

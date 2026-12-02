@@ -16,6 +16,7 @@ dependencies = [
     "litellm==1.112.0",
     "lxml>=6.0",
     "fsrs==6.3.4",
+    "mcp==2.3.0",
 ]
 
 [dependency-groups]
