@@ -164,6 +164,8 @@ def merge_units(units: list[Unit], max_chars: int = MAX_CHUNK_CHARS) -> list[lis
         length = 0
 
     for unit in units:
+        if group and unit.heading and not all(item.heading for item in group):
+            flush()
         separator_length = 1 if group else 0
         if group and length + separator_length + len(unit.text) > max_chars:
             flush()
@@ -205,7 +207,6 @@ def build_chunks(
         for unit in group:
             if unit.heading:
                 heading = unit.text.strip()[:MAX_HEADING_CHARS]
-                break
 
         chunk: dict[str, Any] = {
             "id": f"{doc_id}_p{page}_{len(chunks)}",

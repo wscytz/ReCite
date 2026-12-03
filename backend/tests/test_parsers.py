@@ -372,6 +372,56 @@ def test_ocr_documents_use_finer_chunks(monkeypatch: pytest.MonkeyPatch) -> None
     assert chunk_max_chars("book.ocr.pdf") == 80
 
 
+def test_headings_start_new_chunks_and_latest_heading_wins() -> None:
+    from app.parsers.chunking import Unit, build_chunks
+
+    units = [
+        Unit(text="1.7.2 上一节的习题总结。", locator=[0.1, 0.1, 0.9, 0.15]),
+        Unit(text="1.8 叠加定理", locator=[0.1, 0.2, 0.4, 0.24], heading=True),
+        Unit(text="对于线性电路，支路电流可叠加。", locator=[0.1, 0.26, 0.9, 0.32]),
+    ]
+    chunks = build_chunks(
+        units,
+        doc_id="ffffffffffff",
+        doc_name="book.pdf",
+        page=22,
+        initial_heading="1.7 支路电流法",
+    )
+    assert len(chunks) == 2
+    assert chunks[0]["heading"] == "1.7 支路电流法"
+    assert "叠加定理" not in chunks[0]["text"]
+    assert chunks[1]["heading"] == "1.8 叠加定理"
+    assert "叠加定理" in chunks[1]["text"] and "线性电路" in chunks[1]["text"]
+
+    nested = build_chunks(
+        [
+            Unit(text="第1章 电路", heading=True),
+            Unit(text="1.1 基本概念", heading=True),
+            Unit(text="正文内容。"),
+        ],
+        doc_id="ffffffffffff",
+        doc_name="book.pdf",
+        page=1,
+    )
+    assert len(nested) == 1
+    assert nested[0]["heading"] == "1.1 基本概念"
+
+
+def test_docling_running_header_and_equation_filters() -> None:
+    from app.parsers import docling_pdf
+
+    assert docling_pdf._is_running_margin_header("20上篇电工技术", [0.1, 0.03, 0.4, 0.06], 20)
+    assert docling_pdf._is_running_margin_header("第1章电路及其分析方法5", [0.5, 0.03, 0.9, 0.06], 5)
+    assert docling_pdf._is_running_margin_header("12", [0.48, 0.92, 0.52, 0.95], 12)
+    assert not docling_pdf._is_running_margin_header("1.5 基尔霍夫定律", [0.1, 0.25, 0.5, 0.29], 11)
+    assert not docling_pdf._is_running_margin_header("第1章 电路分析", [0.1, 0.03, 0.5, 0.06], 5)
+
+    assert docling_pdf._is_equation_like("U=E-RI")
+    assert docling_pdf._is_equation_like("I = U / R")
+    assert not docling_pdf._is_equation_like("1.5 欧姆定律 U=RI")
+    assert not docling_pdf._is_equation_like("Section 2: Energy = Mass")
+
+
 def test_text_bbox_aligns_across_line_reflow_and_whitespace() -> None:
     lines = [
         ("Hello world", (10, 10, 100, 20)),

@@ -12,6 +12,7 @@ as ``梯度`` silently matches nothing.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from datetime import timedelta
 from typing import Any
@@ -34,6 +35,20 @@ DEFAULT_DIM = 1024
 
 # Characters the full-text query grammar treats as operators or grouping.
 _QUERY_SYNTAX = set('"+-()~*^[]{}!:|\\&<>')
+_FORMULA_PLACEHOLDER = "（此处为公式，未转写为文本；可用「框选提问」查看）"
+_CJK_CLASS = f"[{chr(0x4E00)}-{chr(0x9FFF)}]"
+# PDF and OCR line breaks often split Chinese words with spaces or newlines
+# (e.g. "欧姆 定律", "电\n动势"); collapse whitespace only between Han chars
+# while keeping Latin word spacing intact.
+_CJK_INTERNAL_WS_RE = re.compile(f"(?<={_CJK_CLASS})[ \\t\\n]+(?={_CJK_CLASS})")
+
+
+def normalize_index_text(text: str, *, strip_placeholder: bool = False) -> str:
+    """Clean index-only text without mutating stored chunk text."""
+
+    value = text.replace(_FORMULA_PLACEHOLDER, " ") if strip_placeholder else text
+    return _CJK_INTERNAL_WS_RE.sub("", value).strip()
+
 
 class IndexUnavailable(RuntimeError):
     """Raised when the index has not been built yet."""
@@ -86,14 +101,16 @@ def index_text(chunk: dict[str, Any]) -> str:
     """
 
     parts: list[str] = []
-    context = str(chunk.get("context") or "").strip()
+    context = normalize_index_text(str(chunk.get("context") or ""))
     if context:
         parts.append(context)
-    heading = str(chunk.get("heading") or "").strip()
+    heading = normalize_index_text(str(chunk.get("heading") or ""))
     if heading:
         parts.append(heading)
-    parts.append(str(chunk.get("text", "")))
-    return "\n".join(part for part in parts if part)
+    body = normalize_index_text(str(chunk.get("text", "")), strip_placeholder=True)
+    if body:
+        parts.append(body)
+    return "\n".join(parts)
 
 
 # --- the index --------------------------------------------------------------

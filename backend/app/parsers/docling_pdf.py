@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import re
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -109,11 +110,11 @@ def iter_pages(
                 if not text:
                     continue
                 if label in _HEADING_LABELS:
-                    text = text.strip()[:300]
-                    if not text:
+                    text = clean_text(text)[:300]
+                    if not text or _is_running_margin_header(text, bbox, first.page_no):
                         continue
                     units_by_page.setdefault(first.page_no, []).append(
-                        Unit(text=text, locator=bbox, heading=True)
+                        Unit(text=text, locator=bbox, heading=not _is_equation_like(text))
                     )
                     continue
 
@@ -208,6 +209,35 @@ def _item_text(item: Any, document: Any) -> str:
     if label == "formula":
         return FORMULA_PLACEHOLDER
     return ""
+
+
+def _is_running_margin_header(text: str, bbox: list[float], page_no: int) -> bool:
+    """Running headers/footers often get mislabeled as section_header by layout models."""
+
+    in_top_margin = bbox[3] <= 0.095
+    in_bottom_margin = bbox[1] >= 0.905
+    if not (in_top_margin or in_bottom_margin):
+        return False
+    compact = text.strip()
+    if not compact:
+        return True
+    if compact.isdigit():
+        return True
+    page_token = str(page_no)
+    return compact.startswith(page_token) or compact.endswith(page_token)
+
+
+_CJK_RE = re.compile(f"[{chr(0x4E00)}-{chr(0x9FFF)}]")
+_PROSE_WORD_RE = re.compile(r"[A-Za-z]{3,}")
+
+
+def _is_equation_like(text: str) -> bool:
+    """Short math expressions like ``U=E-RI`` should stay body text, not section headings."""
+
+    compact = text.strip()
+    if "=" not in compact or len(compact) > 48:
+        return False
+    return not _CJK_RE.search(compact) and not _PROSE_WORD_RE.search(compact)
 
 
 def _normalize(bbox: Any, width: float, height: float) -> list[float] | None:

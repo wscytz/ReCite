@@ -6,6 +6,8 @@ import { Overlayer } from 'foliate-js/overlayer.js'
 import { ApiError, fetchDocumentBytes } from '../lib/api'
 import { annotationToChunk } from '../lib/annotations'
 import type { ParsedAnnotation } from '../lib/annotations'
+import { findQuoteRange } from '../lib/textQuote'
+import type { QuoteAnchor } from '../lib/textQuote'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
 import { AnnotationsPopover } from './AnnotationsPopover'
 import { DocumentLibrary } from './DocumentLibrary'
@@ -178,7 +180,7 @@ export function EpubViewer({
           pendingJump.current = null
           lastHandledJump.current = target.nonce
           if (target.chunk.cfi) {
-            void jumpToCfiRef.current(target.chunk.cfi)
+            void jumpToCfiRef.current(target.chunk.cfi, { exact: target.chunk.text })
           }
         }
       } catch (error) {
@@ -211,7 +213,7 @@ export function EpubViewer({
   }, [document.id, document.name, reloadKey])
 
   const jumpToCfi = useCallback(
-    async (cfi: string) => {
+    async (cfi: string, fallbackQuote?: QuoteAnchor) => {
       const view = viewRef.current
       if (!view || !readyRef.current) {
         return
@@ -220,24 +222,46 @@ export function EpubViewer({
       try {
         resolved = view.resolveNavigation(cfi)
       } catch {
-        onNotice('这条引用的位置无法在电子书中定位。')
-        return
+        resolved = undefined
       }
-      await view.goTo(cfi)
-      if (!resolved) {
-        onNotice('这条引用的位置无法在电子书中定位。')
-        return
+      if (resolved) {
+        try {
+          await view.goTo(cfi)
+        } catch {
+          // Fall through to quote matching if the chapter is already open.
+        }
       }
       const contents = view.renderer?.getContents?.() ?? []
-      const target = contents.find((content) => content.index === resolved.index && content.overlayer)
+      const target = resolved
+        ? contents.find((content) => content.index === resolved.index && content.overlayer)
+        : contents.find((content) => content.overlayer)
       if (!target || !target.overlayer) {
+        if (!resolved) {
+          onNotice('这条引用的位置无法在电子书中定位。')
+        }
+        return
+      }
+
+      let range: Range | null = null
+      if (resolved) {
+        try {
+          range = resolved.anchor?.(target.doc) ?? null
+        } catch {
+          range = null
+        }
+      }
+      if (!range && fallbackQuote?.exact) {
+        range = findQuoteRange(target.doc, fallbackQuote)
+      }
+      if (!range) {
+        onNotice(
+          resolved
+            ? '这条引用的原文位置可能已变化，已定位到所在章节。'
+            : '这条引用的位置无法在电子书中定位。',
+        )
         return
       }
       try {
-        const range = resolved.anchor?.(target.doc)
-        if (!range) {
-          return
-        }
         target.overlayer.add(cfi, range, Overlayer.highlight)
         window.setTimeout(() => target.overlayer?.remove(cfi), 1800)
       } catch {
@@ -265,8 +289,18 @@ export function EpubViewer({
       return
     }
     lastHandledJump.current = highlight.nonce
-    void jumpToCfi(highlight.chunk.cfi)
-  }, [highlight, jumpToCfi])
+    const matchingAnnotation = highlight.chunk.id.startsWith('ann_')
+      ? annotations.find((item) => `ann_${item.storageId}` === highlight.chunk.id)
+      : undefined
+    const anchor: QuoteAnchor = matchingAnnotation
+      ? {
+          exact: matchingAnnotation.quote,
+          prefix: matchingAnnotation.prefix,
+          suffix: matchingAnnotation.suffix,
+        }
+      : { exact: highlight.chunk.text }
+    void jumpToCfi(highlight.chunk.cfi, anchor)
+  }, [annotations, highlight, jumpToCfi])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -330,7 +364,19 @@ export function EpubViewer({
         if (!target || !target.overlayer) {
           continue
         }
-        const range = resolved.anchor?.(target.doc)
+        let range: Range | null = null
+        try {
+          range = resolved.anchor?.(target.doc) ?? null
+        } catch {
+          range = null
+        }
+        if (!range && item.quote) {
+          range = findQuoteRange(target.doc, {
+            exact: item.quote,
+            prefix: item.prefix,
+            suffix: item.suffix,
+          })
+        }
         if (!range) {
           continue
         }
