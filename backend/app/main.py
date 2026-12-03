@@ -7,6 +7,7 @@ worker (see ``app.worker``).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from . import (
+    ankiconnect,
     annotations,
     boards,
     cards,
@@ -43,6 +45,7 @@ from . import (
     rerank,
     store,
     tutor,
+    zotero,
 )
 from .llm import (
     SnipContext,
@@ -60,6 +63,7 @@ from .llm import (
 from .paths import PROJECT_DIR
 from .retrieval import retrieve_top_chunks
 from .schemas import (
+    AnkiPushRequest,
     BoardCreateRequest,
     BoardSaveRequest,
     CardCreateRequest,
@@ -70,6 +74,7 @@ from .schemas import (
     DeckUpdateRequest,
     PodcastCreateRequest,
     TutorSessionRequest,
+    ZoteroImportRequest,
 )
 
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
@@ -739,6 +744,144 @@ async def patch_deck(deck_id: str, body: DeckUpdateRequest) -> dict[str, Any]:
             "desired_retention": deck.desired_retention,
         }
     }
+
+
+# --- Phase 4 local ecosystem bridges (Zotero / AnkiConnect) -----------------
+
+
+@app.get("/api/integrations/status")
+async def integrations_status() -> dict[str, Any]:
+    """Read-only probe of optional local bridges; never blocks core features."""
+
+    zotero_state, anki_state = await asyncio.gather(
+        zotero.probe(),
+        ankiconnect.probe(),
+    )
+    return {
+        "zotero": zotero_state,
+        "anki": anki_state,
+    }
+
+
+@app.get("/api/integrations/zotero/items")
+async def list_zotero_items(
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict[str, Any]:
+    try:
+        items = await zotero.list_attachments(query=q, limit=limit)
+    except zotero.ZoteroUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except zotero.ZoteroError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing_by_key: dict[str, str] = {}
+    for document in store.list_documents():
+        ext = document.get("external_source")
+        if isinstance(ext, dict) and ext.get("provider") == "zotero" and ext.get("attachment_key"):
+            existing_by_key[str(ext["attachment_key"])] = str(document["id"])
+
+    for item in items:
+        item["already_imported_doc_id"] = existing_by_key.get(item["attachment_key"])
+
+    return {"items": items}
+
+
+@app.post("/api/integrations/zotero/import", status_code=201)
+async def import_zotero_item(body: ZoteroImportRequest) -> JSONResponse:
+    key = body.attachment_key.strip()
+    if not zotero.is_valid_item_key(key):
+        raise HTTPException(status_code=422, detail="无效的 Zotero 附件 key。")
+
+    existing = store.find_document_by_external_ref("zotero", key)
+    if existing is not None:
+        return JSONResponse(
+            status_code=200,
+            content={"document": existing, "already_imported": True},
+        )
+
+    try:
+        data, parent_title = await zotero.fetch_attachment(key)
+    except zotero.ZoteroUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except zotero.ZoteroError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        display_name, fmt, raw_bytes, link_mode = await run_in_threadpool(
+            zotero.read_attachment_bytes,
+            data,
+            parent_title=parent_title,
+        )
+    except zotero.ZoteroPathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="读取 Zotero 附件失败，请检查文件权限。") from exc
+
+    try:
+        detected = store.detect_format(display_name, raw_bytes)
+    except store.DocumentFormatError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    external_source = {
+        "provider": "zotero",
+        "attachment_key": key,
+        "parent_key": str(data.get("parentItem") or "").strip() or None,
+        "link_mode": link_mode,
+    }
+    try:
+        meta = await run_in_threadpool(
+            store.create_document,
+            source_bytes=raw_bytes,
+            name=display_name,
+            kind=body.kind,
+            fmt=detected or fmt,
+            external_source=external_source,
+        )
+    except OSError as exc:
+        logger.exception("Could not store imported Zotero attachment")
+        raise HTTPException(status_code=500, detail="保存导入的资料失败，请重试。") from exc
+
+    handlers.enqueue_parse(meta["id"])
+    return JSONResponse(
+        status_code=201,
+        content={"document": meta, "already_imported": False},
+    )
+
+
+@app.post("/api/integrations/anki/push")
+async def push_cards_to_anki(body: AnkiPushRequest) -> dict[str, Any]:
+    """Explicit user-triggered push of local cards to AnkiConnect (no background sync)."""
+
+    if body.card_ids:
+        selected: list[dict[str, Any]] = []
+        for card_id in dict.fromkeys(body.card_ids):
+            try:
+                selected.append(cards.get_card(card_id))
+            except cards.CardNotFound as exc:
+                raise HTTPException(status_code=404, detail=f"卡片不存在：{card_id}") from exc
+    else:
+        status_filter = None if body.status == "all" else body.status
+        selected = cards.list_cards(status_filter, deck_id=body.deck_id, limit=500)
+
+    zotero_keys_by_doc: dict[str, str] = {}
+    for document in store.list_documents():
+        ext = document.get("external_source")
+        if isinstance(ext, dict) and ext.get("provider") == "zotero" and ext.get("attachment_key"):
+            zotero_keys_by_doc[str(document["id"])] = str(ext["attachment_key"])
+
+    try:
+        result = await ankiconnect.push_cards(
+            selected,
+            deck_name=body.deck_name,
+            zotero_keys_by_doc=zotero_keys_by_doc,
+        )
+    except ankiconnect.AnkiConnectUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ankiconnect.AnkiConnectError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return result
 
 
 # --- chat -------------------------------------------------------------------

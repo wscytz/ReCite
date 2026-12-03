@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ChevronDown, Loader2, Plus, RotateCw, Trash2 } from 'lucide-react'
+import { AlertCircle, BookMarked, ChevronDown, Loader2, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
 import type { DocumentMeta, MaterialKind } from '../types'
 
@@ -11,6 +11,7 @@ interface DocumentLibraryProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onRequestZotero?: () => void
   onDeleteDocument?: (docId: string) => void
   onReparseDocument?: (docId: string) => void
 }
@@ -25,6 +26,7 @@ export function DocumentLibrary({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onRequestZotero,
   onDeleteDocument,
   onReparseDocument,
 }: DocumentLibraryProps) {
@@ -280,26 +282,42 @@ export function DocumentLibrary({
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 border-t border-line bg-[#FCFCFA] p-2.5">
-            {MATERIAL_KIND_OPTIONS.map((kind) => {
-              const meta = MATERIAL_META[kind]
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => addDocument(kind)}
-                  className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-line bg-white text-[11px] text-[#3D3D3D] transition-colors hover:border-[#CFCFCB] hover:bg-[#F9F9F7] disabled:cursor-wait disabled:opacity-55"
-                >
-                  <Plus
-                    size={11}
-                    style={{ color: meta.color }}
-                    aria-hidden="true"
-                  />
-                  <span>添加{meta.shortLabel === '资料' ? '现实资料' : '课本'}</span>
-                </button>
-              )
-            })}
+          <div className="space-y-2 border-t border-line bg-[#FCFCFA] p-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              {MATERIAL_KIND_OPTIONS.map((kind) => {
+                const meta = MATERIAL_META[kind]
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => addDocument(kind)}
+                    className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-line bg-white text-[11px] text-[#3D3D3D] transition-colors hover:border-[#CFCFCB] hover:bg-[#F9F9F7] disabled:cursor-wait disabled:opacity-55"
+                  >
+                    <Plus
+                      size={11}
+                      style={{ color: meta.color }}
+                      aria-hidden="true"
+                    />
+                    <span>添加{meta.shortLabel === '资料' ? '现实资料' : '课本'}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {onRequestZotero ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false)
+                  onRequestZotero()
+                }}
+                className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-line bg-white text-[11px] text-[#4A4A4A] transition-colors hover:border-[#CFCFCB] hover:bg-[#F9F9F7] disabled:opacity-55"
+              >
+                <BookMarked size={11} aria-hidden="true" />
+                <span>从本机 Zotero 导入…</span>
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

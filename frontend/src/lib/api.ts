@@ -1,4 +1,5 @@
 import type {
+  AnkiPushResult,
   Annotation,
   ApiSettings,
   BoardDetail,
@@ -13,6 +14,7 @@ import type {
   Deck,
   DocumentDetail,
   DocumentMeta,
+  IntegrationsStatus,
   MaterialKind,
   PodcastDetail,
   PodcastSummary,
@@ -23,6 +25,7 @@ import type {
   SnipAttachment,
   TocEntry,
   TutorState,
+  ZoteroAttachmentItem,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -142,6 +145,62 @@ export async function fetchStatus(): Promise<ServerStatus> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as ServerStatus
+}
+
+export async function fetchIntegrationsStatus(): Promise<IntegrationsStatus> {
+  const response = await fetch(`${API_BASE}/api/integrations/status`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as IntegrationsStatus
+}
+
+export async function listZoteroItems(
+  query = '',
+  limit = 40,
+): Promise<ZoteroAttachmentItem[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (query.trim()) {
+    params.set('q', query.trim())
+  }
+  const response = await fetch(`${API_BASE}/api/integrations/zotero/items?${params.toString()}`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { items: ZoteroAttachmentItem[] }
+  return body.items
+}
+
+export async function importZoteroItem(
+  attachmentKey: string,
+  kind: MaterialKind = 'reference',
+): Promise<{ document: DocumentMeta; already_imported: boolean }> {
+  const response = await fetch(`${API_BASE}/api/integrations/zotero/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ attachment_key: attachmentKey, kind }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as { document: DocumentMeta; already_imported: boolean }
+}
+
+export async function pushCardsToAnki(payload: {
+  deck_name?: string
+  status?: 'active' | 'pending' | 'suspended' | 'all'
+  deck_id?: string
+  card_ids?: string[]
+}): Promise<AnkiPushResult> {
+  const response = await fetch(`${API_BASE}/api/integrations/anki/push`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as AnkiPushResult
 }
 
 export async function fetchContextualStats(): Promise<ContextualStats> {

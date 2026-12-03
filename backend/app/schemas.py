@@ -95,3 +95,16 @@ class PodcastCreateRequest(BaseModel):
     doc_ids: list[str] = Field(min_length=1, max_length=10)
     title: str | None = Field(default=None, max_length=120)
     focus: str = Field(default="", max_length=500)
+
+
+class ZoteroImportRequest(BaseModel):
+    attachment_key: str = Field(min_length=1, max_length=32)
+    kind: Literal["textbook", "reference"] = "reference"
+
+
+class AnkiPushRequest(BaseModel):
+    deck_name: str | None = Field(default=None, max_length=120)
+    status: Literal["active", "pending", "suspended", "all"] = "active"
+    deck_id: str | None = Field(default=None, max_length=64)
+    card_ids: list[str] | None = Field(default=None, max_length=500)
+

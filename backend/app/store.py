@@ -149,6 +149,7 @@ def create_document(
     doc_id: str | None = None,
     created_at: str | None = None,
     adopt_existing: bool = False,
+    external_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Store the uploaded file and insert its row; chunks come later.
 
@@ -170,6 +171,11 @@ def create_document(
 
     temporary = paths.DOCS_DIR / f".{doc_id}.{uuid4().hex}.tmp"
     created_at = created_at or _public_timestamp()
+    external_json = (
+        json.dumps(external_source, ensure_ascii=False, separators=(",", ":"))
+        if external_source
+        else "{}"
+    )
 
     try:
         if not destination.exists():
@@ -179,8 +185,8 @@ def create_document(
         with db.transaction() as connection:
             connection.execute(
                 "INSERT INTO documents (id, name, kind, format, pages, chunk_count, size, created_at,"
-                " content_hash, status, error, parser, index_state, revision)"
-                " VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, NULL, ?, ?, 1)",
+                " content_hash, status, error, parser, index_state, revision, external_source_json)"
+                " VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, NULL, ?, ?, 1, ?)",
                 (
                     doc_id,
                     name,
@@ -192,6 +198,7 @@ def create_document(
                     status,
                     parser,
                     index_state,
+                    external_json,
                 ),
             )
     except BaseException:
@@ -573,6 +580,26 @@ def load_document_safe(doc_id: str) -> dict[str, Any] | None:
         return None
 
 
+def find_document_by_external_ref(provider: str, attachment_key: str) -> dict[str, Any] | None:
+    """Return an existing document linked to a specific external attachment."""
+
+    ensure_data_dirs()
+    with db.connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM documents WHERE external_source_json != '{}' ORDER BY created_at DESC"
+        ).fetchall()
+    for row in rows:
+        meta = _meta_from_row(row)
+        ext = meta.get("external_source")
+        if (
+            isinstance(ext, dict)
+            and ext.get("provider") == provider
+            and ext.get("attachment_key") == attachment_key
+        ):
+            return meta
+    return None
+
+
 def document_is_available(doc_id: str) -> bool:
     document = load_document_safe(doc_id)
     if document is None:
@@ -735,6 +762,12 @@ def _meta_from_row(row: Any) -> dict[str, Any]:
     meta = {field: row[field] for field in _META_FIELDS}
     if meta["kind"] not in MATERIAL_KINDS:
         meta["kind"] = DEFAULT_MATERIAL_KIND
+    raw_external = row["external_source_json"] if "external_source_json" in row.keys() else "{}"
+    try:
+        parsed_external = json.loads(raw_external or "{}")
+    except ValueError:
+        parsed_external = {}
+    meta["external_source"] = parsed_external if isinstance(parsed_external, dict) and parsed_external else None
     return meta
 
 

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import paths
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_TIMEOUT_MS = 5_000
 
 _migrate_lock = threading.Lock()
@@ -235,6 +235,14 @@ _MIGRATIONS: list[tuple[int, str]] = [
             updated_at    TEXT NOT NULL
         );
         CREATE INDEX podcasts_created ON podcasts (created_at DESC);
+        """,
+    ),
+    (
+        6,
+        """
+        -- Phase 4 external provenance (e.g. Zotero local attachment key and link mode).
+        -- Stored as JSON so native uploads keep '{}' with zero overhead.
+        ALTER TABLE documents ADD COLUMN external_source_json TEXT NOT NULL DEFAULT '{}';
         """,
     ),
 ]

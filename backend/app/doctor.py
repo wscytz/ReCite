@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-from . import contextual, paths, podcast, rerank
+from . import ankiconnect, contextual, paths, podcast, rerank, zotero
 
 
 def _host(value: str) -> str | None:
@@ -79,6 +79,13 @@ def snapshot() -> dict[str, Any]:
         if os.getenv("TTS_BASE_URL", "").strip() or os.getenv("TTS_API_KEY", "").strip():
             warnings.append("检测到 TTS_BASE_URL / TTS_API_KEY，但 TTS_MODEL 为空，双人播客保持关闭")
 
+    zot = zotero.describe()
+    anki = ankiconnect.describe()
+    if not zot["configured_valid"]:
+        issues.append("Zotero 本地桥接配置无效：" + str(zot["reason"] or "原因未知"))
+    if not anki["configured_valid"]:
+        issues.append("AnkiConnect 配置无效：" + str(anki["reason"] or "原因未知"))
+
     if not ffmpeg or not ffprobe:
         warnings.append("缺少 ffmpeg 或 ffprobe：双人播客无法生成音频，其他功能不受影响。")
 
@@ -117,6 +124,10 @@ def snapshot() -> dict[str, Any]:
             "reason": pc["reason"],
             "voices": pc["voices"],
             "pause_ms": pc["pause_ms"],
+        },
+        "integrations": {
+            "zotero": zot,
+            "anki": anki,
         },
         "enabled": enabled,
         "fallbacks": fallbacks,
@@ -205,6 +216,19 @@ def render(info: dict[str, Any]) -> str:
         lines.append(f"原因: {reason}")
         lines.append("影响: 播客按钮会显示不可用，不会生成半成品。")
     lines.append("")
+
+    integrations = info.get("integrations") or {}
+    zot = integrations.get("zotero") or {}
+    anki = integrations.get("anki") or {}
+    lines.extend(
+        [
+            "[本地生态桥接（Phase 4，可选加法）]",
+            f"Zotero 本地 API: {zot.get('api_base') or '未配置'}"
+            + (f"（链接附件根目录: {zot['linked_base_dir']}）" if zot.get("linked_base_dir") else "（未设链接附件根目录，仅支持 storage 内附件）"),
+            f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，仅手动推送）",
+            "",
+        ]
+    )
 
     lines.append("== 结论 ==")
     lines.append("已启用: " + ("、".join(info["enabled"]) if info["enabled"] else "无"))

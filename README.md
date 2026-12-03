@@ -166,6 +166,11 @@
 - 备份接口只读，不触发解析、索引或模型调用。恢复时停服务、把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再运行 `./start.sh`。
 - 备份包含个人资料与学习数据，请妥善保管，不要上传到公开位置。
 
+### 本地生态桥接（Phase 4，可选加法）
+
+- **Zotero 本机导入（`127.0.0.1:23119`）**：资料库下拉菜单或上传页可打开「从本机 Zotero 导入」，只访问本机 Zotero API（不引入远程 API Key），同时兼容 `imported_file` 与 `linked_file`（支持 `attachments:` 相对前缀，严格校验允许根目录与符号链接边界，绝不移动或改写 Zotero 原文件）。重复导入同一 `attachmentKey` 幂等返回；导入后的 PDF 在工具栏提供按附件自身 `attachmentKey` 生成的 `zotero://open-pdf/library/items/{attachmentKey}?page={n}` 跳回链接。
+- **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接。未启动 Zotero 或 Anki 时所有核心功能照常可用；Obsidian 桥接未经明确授权不启用。
+
 ### Obsidian Markdown 卡片
 
 - 每条完成的回答底部可复制 Markdown 卡片：问题、回答、实际引用到的来源清单（文件名、页码、`[cN]`、`> [!quote]` 原文摘录）。
@@ -411,6 +416,10 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/export/cards.md` | 下载卡片 Markdown（只读） |
 | `GET /api/export/cards.apkg?status=active` | 下载 Anki 卡片包（只读） |
 | `GET /api/export/backup.zip` | 下载含 `app.db` 与原始资料的备份 zip（只读） |
+| `GET /api/integrations/status` | 探测本机 Zotero（23119）与 AnkiConnect（8765）可用性 |
+| `GET /api/integrations/zotero/items` | 列出本机 Zotero 可导入的 PDF/EPUB 附件（含路径可解析状态） |
+| `POST /api/integrations/zotero/import` | 按 `attachment_key` 只读导入 Zotero 附件并入队解析（幂等） |
+| `POST /api/integrations/anki/push` | 显式手动推送本地卡片到本机 AnkiConnect（按标签幂等更新） |
 | `GET /api/decks` | 牌组列表 |
 | `POST /api/decks` | 新建牌组 |
 | `PATCH /api/decks/{id}` | 设置名称、考期与目标保留率 |
@@ -509,4 +518,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；后续按路线图推进：GPU 解析通道与网页抓取、LightRAG 可选通道，以及 Phase 4 的 Zotero / Anki 桥接（Obsidian 需另行确认）与 FSRS 个性化参数优化器。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；Phase 4 第一块（Zotero 本机 23119 只读导入与 `zotero://open-pdf` 跳回、AnkiConnect 8765 手动幂等推卡）已落地。后续按需推进：FSRS 个性化参数优化器（累计复习超 1,000 条后启用）、Obsidian 桥接（需另行明确授权）及可选网页导入。

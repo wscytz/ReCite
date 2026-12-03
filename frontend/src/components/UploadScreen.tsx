@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { DragEvent as ReactDragEvent } from 'react'
-import { AlertCircle, Loader2, Upload } from 'lucide-react'
+import { AlertCircle, BookMarked, Loader2, Upload } from 'lucide-react'
 import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
 import type { MaterialKind } from '../types'
 
@@ -9,6 +9,7 @@ interface UploadScreenProps {
   error: string | null
   onSelectFile: (kind: MaterialKind) => void
   onDropFile: (file: File, kind: MaterialKind) => void
+  onRequestZotero?: () => void
 }
 
 export function UploadScreen({
@@ -16,6 +17,7 @@ export function UploadScreen({
   error,
   onSelectFile,
   onDropFile,
+  onRequestZotero,
 }: UploadScreenProps) {
   const [kind, setKind] = useState<MaterialKind>('textbook')
   const [dragging, setDragging] = useState(false)
@@ -158,14 +160,25 @@ export function UploadScreen({
           )}
         </button>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-[#6F6F6A]">
-          <span>支持 PDF / EPUB</span>
-          <span aria-hidden="true">·</span>
-          <span>最大 60 MB</span>
-          <span aria-hidden="true">·</span>
-          <span>扫描版 PDF 需先 OCR</span>
-          <span aria-hidden="true">·</span>
-          <span>可随后添加更多资料</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#6F6F6A]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>支持 PDF / EPUB</span>
+            <span aria-hidden="true">·</span>
+            <span>最大 60 MB</span>
+            <span aria-hidden="true">·</span>
+            <span>扫描版 PDF 需先 OCR</span>
+          </div>
+          {onRequestZotero ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onRequestZotero}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 font-sans text-[11.5px] text-[#4A4A4A] transition-colors hover:border-[#CFCFCB] hover:text-ink disabled:opacity-50"
+            >
+              <BookMarked size={12} aria-hidden="true" />
+              从本机 Zotero 导入
+            </button>
+          ) : null}
         </div>
 
         {error ? (
