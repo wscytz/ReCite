@@ -452,6 +452,7 @@ data: {"type":"done"}
 ```bash
 ./doctor.sh            # 后台能力与 ffmpeg 状态
 ./check.sh             # 完整回归门禁
+cd backend && uv run python scripts/eval_retrieval.py --mode both  # 本地离线检索评测
 ```
 
 它依次运行后端 pytest、`uv pip check`、前端 typecheck、生产构建、前端纯函数测试（vitest）与 OCR 纯函数测试。后端测试覆盖：坐标与分块契约、任务队列语义、ICU 中文检索、跨进程可见性、EPUB CFI（独立校验器）、标注校验、苏格拉底状态转移与控制行剥离、FSRS 只追加日志重放与撤销、复习统计口径、artifact / 声明式围栏提示词契约、上下文摘要生成与哈希复用、重排回退、白板图校验与 CRUD、播客脚本降级解析与时间轴、音频拼接与 API、MCP 工具注册与只读行为、chunk 定位接口、API 生命周期与 SSE 顺序。前端测试覆盖：引用链接转换与流式半截角标、围栏占位、声明式 JSON 校验与 artifact 包装/去标签、回答到白板的节点生成、播客字幕时间轴。
@@ -460,7 +461,7 @@ data: {"type":"done"}
 
 - 公式默认不转 LaTeX：Docling 的公式模型额外约 600 MB，实测从 0.48 秒/页降到 5.8 秒/页。公式区域仍有坐标；用框选提问阅读公式。需要 LaTeX 时设 `DOCLING_FORMULA=true`。
 - EPUB 的 CFI 由独立校验器与浏览器实测覆盖，但极端排版（固定版式、脚注弹层）尚未逐本验证；引文选择器用于兜底重定位。
-- 标注目前支持 PDF 框选高亮、PDF/EPUB 收藏 AI 引用、列表管理、备注编辑与转待审复习卡；EPUB 划词直接新建标注与基于 TextQuoteSelector 的跨版本模糊重定位将在后续完善。
+- 标注目前支持 PDF 框选高亮、PDF/EPUB 收藏 AI 引用、列表管理、备注编辑与转待审复习卡；EPUB 跳转与持久高亮均支持 CFI 失效后按 `TextQuoteSelector` 在章节内重定位，EPUB 自由划词新建标注留待后续补充。
 - 深学的判定依赖模型遵守首行控制行协议；模型不输出时后端按「未判定」处理，状态不会前进，用户仍可手动查看解析。
 - 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
 - 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。

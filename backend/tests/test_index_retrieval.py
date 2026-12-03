@@ -206,3 +206,25 @@ def test_bm25_require_match_handles_empty_misses_and_single_chunk() -> None:
     assert retrieval.retrieve_top_chunks_bm25([DOC_A], "完全不存在的词xyz", require_match=True) == []
     assert retrieval.retrieve_top_chunks_bm25([DOC_A], "   ", require_match=True) == []
 
+
+def test_index_text_repairs_cjk_line_splits_and_strips_formula_boilerplate() -> None:
+    chunk = {
+        "heading": "1.3 欧姆 定律",
+        "text": (
+            "这就是欧姆 定律，用来判定胜\n负与电 动势；"
+            "keep English spacing intact。\n"
+            "（此处为公式，未转写为文本；可用「框选提问」查看）"
+        ),
+    }
+    indexed = index.index_text(chunk)
+    assert "欧姆定律" in indexed
+    assert "胜负" in indexed
+    assert "电动势" in indexed
+    assert "keep English spacing intact" in indexed
+    assert "此处为公式" not in indexed
+
+    # Split Chinese words become searchable in LanceDB ICU FTS.
+    seed(DOC_A, [(1, "向量一键判胜\n负"), (2, "普通段落内容")])
+    assert index.current().search("胜负", [DOC_A], top_k=5) == [f"{DOC_A}_p1_0"]
+
+

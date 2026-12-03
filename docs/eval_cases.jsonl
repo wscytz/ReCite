@@ -1,2 +1,20 @@
 {"id":"2026-12-02-001","question":"欧姆定律的内容是什么？","source":"《电工学简明教程（第三版）》扫描页 19–38，OCR 输出页 5（原书约第 23 页）","expected":{"page":5,"quote":"通常流过电阻R的电流I与电阻两端的电压U成正比，这就是欧姆定律"},"observed":{"top_pages":[14,5,11,4,6,20],"expected_rank":2},"issue":"排序：定义页被提及欧姆定律的习题页压过","date":"2026-12-02"}
 {"id":"2026-12-02-002","question":"欧姆定律的内容是什么？","source":"同一扫描件，OCR 输出页 5（原书约第 23 页）；临时数据目录 A/B 重跑","expected":{"page":5,"quote":"通常流过电阻R的电流I与电阻两端的电压U成正比，这就是欧姆定律"},"observed":{"baseline":{"top_pages":[14,5,11,4,6,12],"expected_rank":2},"contextual":{"top_pages":[14,4,5,1,10,11],"expected_rank":3},"rerank":{"status":"unavailable","reason":"Magpie 网关当前没有 rerank 模型，未配置 RERANK_*"},"contextual_usage":{"model":"opencode-go/gemini-4-argon","requests":35,"prompt_tokens":319962,"completion_tokens":3721,"cached_tokens":0,"cache_read_ratio":0.0}},"issue":"上下文检索未改善排序：定义页从第 2 降到第 3，第 4 页升到第 2；重排未验证","date":"2026-12-02"}
+{"id":"2026-12-03-001","question":"基尔霍夫电流定律的定义","doc_match":"电工学简明教程","expected":{"page":11,"quote":"基尔霍夫电流定律"},"date":"2026-12-03"}
+{"id":"2026-12-03-002","question":"基尔霍夫电压定律","doc_match":"电工学简明教程","expected":{"page":13,"quote":"基尔霍夫电压定律"},"date":"2026-12-03"}
+{"id":"2026-12-03-003","question":"支路电流法是什么","doc_match":"电工学简明教程","expected":{"page":20,"quote":"支路电流法"},"date":"2026-12-03"}
+{"id":"2026-12-03-004","question":"叠加定理的内容","doc_match":"电工学简明教程","expected":{"page":22,"quote":"叠加定理"},"date":"2026-12-03"}
+{"id":"2026-12-03-005","question":"电压源模型和电流源模型的等效变换","doc_match":"电工学简明教程","expected":{"pages":[25,26],"quote":"电压源模型和电流源模型"},"date":"2026-12-03"}
+{"id":"2026-12-03-006","question":"戴维宁定理的内容是什么？","doc_match":"电工学简明教程","expected":{"pages":[28,29],"quote":"戴维宁定理"},"date":"2026-12-03"}
+{"id":"2026-12-03-007","question":"电动势和电压的参考方向","doc_match":"电工学简明教程","expected":{"pages":[3,4],"quote":"参考方向"},"date":"2026-12-03"}
+{"id":"2026-12-03-008","question":"电源有载工作、开路与短路","doc_match":"电工学简明教程","expected":{"pages":[6,7,8],"quote":"有载工作"},"date":"2026-12-03"}
+{"id":"2026-12-03-009","question":"等效电源的内阻怎么求","doc_match":"电工学简明教程","expected":{"page":29,"quote":"等效电源的内阻"},"date":"2026-12-03"}
+{"id":"2026-12-03-010","question":"复杂电路的定义","doc_match":"电工学简明教程","expected":{"page":20,"quote":"复杂电路"},"date":"2026-12-03"}
+{"id":"2026-12-03-011","question":"电桥平衡的条件","doc_match":"电工学简明教程","expected":{"page":22,"quote":"电桥平衡"},"date":"2026-12-03"}
+{"id":"2026-12-03-012","question":"胜负","doc_match":"CSP期中备赛","expected":{"page":2,"quote":"胜负"},"date":"2026-12-03"}
+{"id":"2026-12-03-013","question":"二进制拆分","doc_match":"CSP期中备赛","expected":{"pages":[3,16],"quote":"二进制拆分"},"date":"2026-12-03"}
+{"id":"2026-12-03-014","question":"逆向旋转","doc_match":"CSP期中备赛","expected":{"pages":[2,5],"quote":"逆向旋转"},"date":"2026-12-03"}
+{"id":"2026-12-03-015","question":"多重背包","doc_match":"CSP期中备赛","expected":{"pages":[3,16],"quote":"多重背包"},"date":"2026-12-03"}
+{"id":"2026-12-03-016","question":"候鸟迁徙","doc_match":"reader-smoke","expected":{"page":5,"quote":"每年秋天，候鸟会沿着固定的路线向南迁徙"},"date":"2026-12-03"}
+{"id":"2026-12-03-017","question":"双筒望远镜倍数","doc_match":"reader-smoke","expected":{"page":2,"quote":"双筒望远镜"},"date":"2026-12-03"}
+{"id":"2026-12-03-018","question":"tide pool","doc_match":"reader-smoke","expected":{"page":6,"quote":"tide pool"},"date":"2026-12-03"}
