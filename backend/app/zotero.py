@@ -36,6 +36,11 @@ _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "host.docker.intern
 _ITEM_KEY_RE = re.compile(r"^[A-Za-z0-9]{8}$")
 _PDF_TYPES = frozenset({"application/pdf"})
 _EPUB_TYPES = frozenset({"application/epub+zip"})
+# Both are stored copies under storage/<attachmentKey>/: imported_file is a
+# plain file import, imported_url is a browser "save to Zotero" snapshot.
+_STORED_LINK_MODES = frozenset({"imported_file", "imported_url"})
+_SCAN_PAGE = 100
+_MAX_SCAN_ITEMS = 2000
 
 
 class ZoteroError(RuntimeError):
@@ -181,7 +186,7 @@ def resolve_attachment_path(
     if fmt is None:
         raise ZoteroPathError("仅支持 PDF 或 EPUB 附件。")
 
-    if link_mode == "imported_file":
+    if link_mode in _STORED_LINK_MODES:
         key = str(data.get("key") or "").strip()
         if not is_valid_item_key(key):
             raise ZoteroPathError("Zotero 附件缺少有效的 attachmentKey。")
@@ -246,7 +251,9 @@ def resolve_attachment_path(
             raise ZoteroPathError("未找到 Zotero 链接附件文件（可能已被移动或未同步到本地）。")
         return candidate, fmt
 
-    raise ZoteroPathError(f"仅支持本地文件附件（imported_file / linked_file），当前为 {link_mode or '未知'}。")
+    raise ZoteroPathError(
+        f"仅支持本地文件附件（imported_file / imported_url / linked_file），当前为 {link_mode or '未知'}。"
+    )
 
 
 def read_attachment_bytes(
@@ -305,12 +312,27 @@ async def probe(
             )
             response.raise_for_status()
     except httpx.HTTPStatusError as exc:
+        body = ""
+        try:
+            body = exc.response.text[:300]
+        except Exception:
+            body = ""
+        if exc.response.status_code == 403 and "Local API is not enabled" in body:
+            reason = (
+                "Zotero 本地 API 已关闭（403）。请在 Zotero「设置 → 高级」勾选"
+                "「允许本机其他应用与 Zotero 通信」，然后重新检测。"
+            )
+        else:
+            reason = (
+                f"Zotero 本地 API 返回 HTTP {exc.response.status_code}，"
+                "请确认已在 Zotero 高级设置中启用本地通信。"
+            )
         return {
             "available": False,
             "api_base": cfg.api_base,
             "data_dir": str(cfg.data_dir),
             "linked_base_dir": str(cfg.linked_base_dir) if cfg.linked_base_dir else None,
-            "reason": f"Zotero 本地 API 返回 HTTP {exc.response.status_code}，请确认已在 Zotero 高级设置中启用本地通信。",
+            "reason": reason,
         }
     except httpx.HTTPError:
         return {
@@ -375,49 +397,57 @@ async def list_attachments(
     cfg = config or settings()
     bounded = max(1, min(int(limit), 100))
     params: dict[str, Any] = {
-        "itemType": "attachment",
         "sort": "dateModified",
         "direction": "desc",
-        "limit": min(100, bounded * 3),
+        "limit": _SCAN_PAGE,
     }
-    if query.strip():
-        params["q"] = query.strip()
+    query_text = query.strip()
+    if query_text:
+        params["q"] = query_text
 
     try:
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.get(
-                f"{cfg.api_base}/api/users/0/items",
-                params=params,
-                headers=_request_headers(cfg.api_base),
-            )
-            response.raise_for_status()
-            raw_items = response.json()
-            if not isinstance(raw_items, list):
-                raise ZoteroUnavailable("Zotero 本地 API 返回格式异常。")
-
+            # The local API ignores itemType=attachment, so page through items
+            # and keep attachments that carry a locally stored file.
             candidates: list[tuple[dict[str, Any], str]] = []
             parent_keys: list[str] = []
-            for entry in raw_items:
-                if not isinstance(entry, dict):
-                    continue
-                data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-                link_mode = str(data.get("linkMode") or "").strip()
-                if link_mode not in {"imported_file", "linked_file"}:
-                    continue
-                fmt = detect_attachment_format(data)
-                if fmt is None:
-                    continue
-                key = str(entry.get("key") or data.get("key") or "").strip()
-                if not is_valid_item_key(key):
-                    continue
-                normalized = dict(data)
-                normalized["key"] = key
-                candidates.append((normalized, fmt))
-                parent_key = str(normalized.get("parentItem") or "").strip()
-                if parent_key:
-                    parent_keys.append(parent_key)
-                if len(candidates) >= bounded:
+            start = 0
+            while start < _MAX_SCAN_ITEMS and len(candidates) < bounded:
+                response = await client.get(
+                    f"{cfg.api_base}/api/users/0/items",
+                    params={**params, "start": start},
+                    headers=_request_headers(cfg.api_base),
+                )
+                response.raise_for_status()
+                batch = response.json()
+                if not isinstance(batch, list) or not batch:
                     break
+                for entry in batch:
+                    if not isinstance(entry, dict):
+                        continue
+                    data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+                    if str(data.get("itemType") or "") != "attachment":
+                        continue
+                    link_mode = str(data.get("linkMode") or "").strip()
+                    if link_mode not in _STORED_LINK_MODES and link_mode != "linked_file":
+                        continue
+                    fmt = detect_attachment_format(data)
+                    if fmt is None:
+                        continue
+                    key = str(entry.get("key") or data.get("key") or "").strip()
+                    if not is_valid_item_key(key):
+                        continue
+                    normalized = dict(data)
+                    normalized["key"] = key
+                    candidates.append((normalized, fmt))
+                    parent_key = str(normalized.get("parentItem") or "").strip()
+                    if parent_key:
+                        parent_keys.append(parent_key)
+                    if len(candidates) >= bounded:
+                        break
+                if len(batch) < _SCAN_PAGE:
+                    break
+                start += _SCAN_PAGE
 
             parent_titles = await _fetch_parent_titles(client, cfg, parent_keys)
     except ZoteroError:

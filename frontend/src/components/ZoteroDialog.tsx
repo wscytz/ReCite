@@ -290,7 +290,11 @@ export function ZoteroDialog({
                             {item.format}
                           </span>
                           <span className="rounded bg-[#F0F0EC] px-1.5 py-0.5 font-mono text-[9px] text-[#5B5B56]">
-                            {item.link_mode === 'linked_file' ? 'linked_file' : 'imported_file'}
+                            {item.link_mode === 'linked_file'
+                              ? 'linked_file'
+                              : item.link_mode === 'imported_url'
+                                ? '已存储副本'
+                                : 'imported_file'}
                           </span>
                         </div>
                         <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted">

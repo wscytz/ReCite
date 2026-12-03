@@ -74,6 +74,18 @@ def test_zotero_imported_file_resolution_and_containment(tmp_path: Path) -> None
     )
     assert resolved == pdf.resolve() and fmt == "pdf"
 
+    # imported_url (browser "save to Zotero" snapshot) is also a stored copy.
+    resolved_url, fmt_url = zotero.resolve_attachment_path(
+        {
+            "key": "AB12CD34",
+            "linkMode": "imported_url",
+            "filename": "paper.pdf",
+            "contentType": "application/pdf",
+        },
+        config=cfg,
+    )
+    assert resolved_url == pdf.resolve() and fmt_url == "pdf"
+
     # Path traversal in filename is rejected.
     with pytest.raises(zotero.ZoteroPathError, match="文件名无效"):
         zotero.resolve_attachment_path(
@@ -188,7 +200,7 @@ def test_zotero_linked_file_attachments_prefix_and_containment(tmp_path: Path) -
             )
 
     # Unsupported linkMode fails clearly.
-    with pytest.raises(zotero.ZoteroPathError, match="imported_file / linked_file"):
+    with pytest.raises(zotero.ZoteroPathError, match="imported_file / imported_url / linked_file"):
         zotero.resolve_attachment_path(
             {
                 "key": "LK123456",
