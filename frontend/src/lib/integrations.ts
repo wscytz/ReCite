@@ -1,4 +1,4 @@
-import type { DocumentMeta } from '../types'
+import type { DocumentMeta, ZoteroAttachmentItem } from '../types'
 
 const ZOTERO_ITEM_KEY_RE = /^[A-Za-z0-9]{8}$/
 
@@ -37,4 +37,27 @@ export function zoteroUrlForDocument(
     return null
   }
   return zoteroOpenPdfUrl(ext.attachment_key, page)
+}
+
+/**
+ * `items` already holds the server's answer for `appliedQuery`. Do not filter
+ * those results again unless the input has diverged from that query: the
+ * server matches title/creator/year/publication, while the local filter only
+ * matches title/filename/key, so re-filtering would drop author and year hits.
+ */
+export function filterZoteroItems(
+  items: ZoteroAttachmentItem[],
+  input: string,
+  appliedQuery: string,
+): ZoteroAttachmentItem[] {
+  const term = input.trim().toLowerCase()
+  if (!term || term === appliedQuery.trim().toLowerCase()) {
+    return items
+  }
+  return items.filter(
+    (item) =>
+      item.title.toLowerCase().includes(term) ||
+      item.filename.toLowerCase().includes(term) ||
+      item.attachment_key.toLowerCase().includes(term),
+  )
 }

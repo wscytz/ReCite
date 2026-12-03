@@ -16,7 +16,7 @@ import {
   importZoteroItem,
   listZoteroItems,
 } from '../lib/api'
-import { zoteroOpenPdfUrl } from '../lib/integrations'
+import { filterZoteroItems, zoteroOpenPdfUrl } from '../lib/integrations'
 import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
 import type {
   DocumentMeta,
@@ -41,6 +41,7 @@ export function ZoteroDialog({
   const [status, setStatus] = useState<ZoteroBridgeStatus | null>(null)
   const [items, setItems] = useState<ZoteroAttachmentItem[]>([])
   const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
   const [kind, setKind] = useState<MaterialKind>('reference')
   const [loading, setLoading] = useState(false)
   const [importingKey, setImportingKey] = useState<string | null>(null)
@@ -54,10 +55,12 @@ export function ZoteroDialog({
       setStatus(integrations.zotero)
       if (!integrations.zotero.available) {
         setItems([])
+        setAppliedQuery(search.trim())
         return
       }
       const fetched = await listZoteroItems(search, 50)
       setItems(fetched)
+      setAppliedQuery(search.trim())
     } catch (caught) {
       setError(
         caught instanceof ApiError || caught instanceof Error
@@ -74,6 +77,7 @@ export function ZoteroDialog({
       return
     }
     setQuery('')
+    setAppliedQuery('')
     void refresh('')
   }, [open, refresh])
 
@@ -91,18 +95,10 @@ export function ZoteroDialog({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose, open])
 
-  const visibleItems = useMemo(() => {
-    const term = query.trim().toLowerCase()
-    if (!term) {
-      return items
-    }
-    return items.filter(
-      (item) =>
-        item.title.toLowerCase().includes(term) ||
-        item.filename.toLowerCase().includes(term) ||
-        item.attachment_key.toLowerCase().includes(term),
-    )
-  }, [items, query])
+  const visibleItems = useMemo(
+    () => filterZoteroItems(items, query, appliedQuery),
+    [items, query, appliedQuery],
+  )
 
   const handleImport = async (item: ZoteroAttachmentItem) => {
     if (importingKey) {
@@ -202,7 +198,13 @@ export function ZoteroDialog({
             <input
               type="text"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value
+                setQuery(next)
+                if (!next.trim() && appliedQuery) {
+                  void refresh('')
+                }
+              }}
               placeholder="筛选标题、文件名或回车查询 Zotero…"
               aria-label="搜索 Zotero 附件"
               className="h-7 min-w-0 flex-1 bg-transparent text-[12px] text-ink placeholder:text-[#9A9A95] focus:outline-none"

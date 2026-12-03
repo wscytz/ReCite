@@ -169,7 +169,7 @@
 ### 本地生态桥接（Phase 4，可选加法）
 
 - **Zotero 本机导入（`127.0.0.1:23119`）**：资料库下拉菜单或上传页可打开「从本机 Zotero 导入」，只访问本机 Zotero API（不引入远程 API Key），同时兼容 `imported_file`、`imported_url`（浏览器保存的本地副本）与 `linked_file`（支持 `attachments:` 相对前缀，严格校验允许根目录与符号链接边界，绝不移动或改写 Zotero 原文件）。重复导入同一 `attachmentKey` 幂等返回；导入后的 PDF 在工具栏提供按附件自身 `attachmentKey` 生成的 `zotero://open-pdf/library/items/{attachmentKey}?page={n}` 跳回链接。
-- **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接。未启动 Zotero 或 Anki 时所有核心功能照常可用；Obsidian 桥接未经明确授权不启用。
+- **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接；首次推送会在 Anki 自动创建笔记类型「Just a Simple Reader」（可用 `ANKI_NOTE_TYPE` 指定已有类型，按前两个字段映射正反面），更换目标牌组时会把已推送卡片一起移动，失败时逐卡显示原因。未启动 Zotero 或 Anki 时所有核心功能照常可用；Obsidian 桥接未经明确授权不启用。
 
 ### Obsidian Markdown 卡片
 

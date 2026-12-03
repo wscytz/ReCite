@@ -60,6 +60,7 @@ export interface AnkiBridgeStatus {
   version: number | null
   decks: string[]
   default_deck: string
+  note_type?: string
   reason: string | null
 }
 

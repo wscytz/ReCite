@@ -225,7 +225,8 @@ def render(info: dict[str, Any]) -> str:
             "[本地生态桥接（Phase 4，可选加法）]",
             f"Zotero 本地 API: {zot.get('api_base') or '未配置'}"
             + (f"（链接附件根目录: {zot['linked_base_dir']}）" if zot.get("linked_base_dir") else "（未设链接附件根目录，仅支持 storage 内附件）"),
-            f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，仅手动推送）",
+            f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，"
+            f"笔记类型: {anki.get('note_type') or 'Just a Simple Reader'}，仅手动推送）",
             "",
         ]
     )

@@ -46,6 +46,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "ANKI_CONNECT_URL",
         "ANKI_CONNECT_KEY",
         "ANKI_DEFAULT_DECK",
+        "ANKI_NOTE_TYPE",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()

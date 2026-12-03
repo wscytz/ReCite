@@ -806,7 +806,8 @@ export function ReviewDialog({
                 </div>
 
                 {ankiStatus?.available ? (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <label htmlFor="anki-deck-input" className="text-[11px] text-muted">
                       目标牌组
                     </label>
@@ -836,7 +837,12 @@ export function ReviewDialog({
                       )}
                       手动推送已启用卡片 ({summary?.active_cards ?? 0})
                     </button>
-                  </div>
+                    </div>
+                    <p className="mt-1.5 text-[10px] leading-4 text-[#7C7C77]">
+                      写入笔记类型：{ankiStatus.note_type || 'Just a Simple Reader'}
+                      （首次推送自动创建；可用 backend/.env 的 ANKI_NOTE_TYPE 指定已有类型）
+                    </p>
+                  </>
                 ) : (
                   <p className="mt-1.5 text-[11px] leading-5 text-muted">
                     {ankiStatus?.reason ||
@@ -849,12 +855,28 @@ export function ReviewDialog({
                 ) : null}
 
                 {ankiResult ? (
-                  <p className="mt-2 text-[11px] text-[#2F6B43]">
-                    已推送到《{ankiResult.deck}》：新增 {ankiResult.created} 张，更新{' '}
-                    {ankiResult.updated} 张
-                    {ankiResult.failed > 0 ? `，失败 ${ankiResult.failed} 张` : ''}（本地 FSRS
-                    记录不变）。
-                  </p>
+                  <div className="mt-2 space-y-1">
+                    <p
+                      className={`text-[11px] ${
+                        ankiResult.failed > 0 ? 'text-[#983434]' : 'text-[#2F6B43]'
+                      }`}
+                    >
+                      已推送到《{ankiResult.deck}》：新增 {ankiResult.created} 张，更新{' '}
+                      {ankiResult.updated} 张
+                      {ankiResult.skipped > 0 ? `，跳过 ${ankiResult.skipped} 张` : ''}
+                      {ankiResult.failed > 0 ? `，失败 ${ankiResult.failed} 张` : ''}（本地 FSRS
+                      记录不变）。
+                    </p>
+                    {ankiResult.failed > 0 && ankiResult.errors.length > 0 ? (
+                      <ul className="space-y-0.5 text-[10.5px] leading-4 text-[#983434]">
+                        {ankiResult.errors.map((message) => (
+                          <li key={message} className="break-words">
+                            {message}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             </div>

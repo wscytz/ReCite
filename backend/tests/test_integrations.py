@@ -360,6 +360,17 @@ def test_ankiconnect_push_is_idempotent_and_explicit(
 
         if action == "createDeck":
             return httpx.Response(200, json={"result": 1, "error": None})
+        if action == "modelNames":
+            return httpx.Response(200, json={"result": ["Basic", "Just a Simple Reader"], "error": None})
+        if action == "modelFieldNames":
+            return httpx.Response(200, json={"result": ["Front", "Back"], "error": None})
+        if action == "notesInfo":
+            notes = params.get("notes") or []
+            return httpx.Response(
+                200, json={"result": [{"noteId": nid, "cards": [nid]} for nid in notes], "error": None}
+            )
+        if action == "changeDeck":
+            return httpx.Response(200, json={"result": None, "error": None})
         if action == "findNotes":
             query = str(params.get("query", ""))
             matched = [nid for tag, (nid, _fields) in notes_by_tag.items() if tag in query]
@@ -441,3 +452,195 @@ def test_integrations_status_and_doctor_handle_offline_gracefully(
     bad_info = doctor.snapshot()
     assert any("Zotero" in issue for issue in bad_info["issues"])
     assert doctor.exit_code(bad_info) == 1
+
+
+# --- AnkiConnect note-type resolution and deck migration (regressions) -------
+
+
+class _FakeAnki:
+    """Minimal AnkiConnect collection for the push bridge.
+
+    Mirrors the documented legacy action contract: ``model was not found`` /
+    ``deck was not found`` / ``cannot create note because it is a duplicate``.
+    """
+
+    def __init__(self, models: dict[str, list[str]] | None = None) -> None:
+        self.models = dict(models or {"Basic": ["Front", "Back"]})
+        self.decks: dict[str, int] = {"Default": 1}
+        self.notes: dict[int, dict[str, Any]] = {}
+        self.actions: list[str] = []
+        self.pushes: list[dict[str, Any]] = []
+        self.created_models: list[str] = []
+        self.next_id = 1000
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self._handle)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        import json
+
+        data = json.loads(request.read())
+        action = str(data.get("action"))
+        params = data.get("params") or {}
+        self.actions.append(action)
+
+        def reply(result: Any = None, error: str | None = None) -> httpx.Response:
+            return httpx.Response(200, json={"result": result, "error": error})
+
+        try:
+            if action == "version":
+                return reply(6)
+            if action == "deckNames":
+                return reply(sorted(self.decks))
+            if action == "createDeck":
+                deck = str(params["deck"])
+                if deck not in self.decks:
+                    self.next_id += 1
+                    self.decks[deck] = self.next_id
+                return reply(self.decks[deck])
+            if action == "modelNames":
+                return reply(list(self.models))
+            if action == "modelFieldNames":
+                model = str(params["modelName"])
+                if model not in self.models:
+                    return reply(error=f"model was not found: {model}")
+                return reply(self.models[model])
+            if action == "createModel":
+                model = str(params["modelName"])
+                if model in self.models:
+                    return reply(error="model already exists")
+                self.models[model] = [str(name) for name in params["inOrderFields"]]
+                self.created_models.append(model)
+                return reply(None)
+            if action == "findNotes":
+                query = str(params.get("query") or "")
+                matched = [
+                    note_id
+                    for note_id, note in self.notes.items()
+                    if all(f"jsr::card::{tag[11:]}" in query for tag in note["tags"] if tag.startswith("jsr::card::"))
+                ]
+                return reply(matched)
+            if action == "addNote":
+                note = params["note"]
+                model = str(note["modelName"])
+                deck = str(note["deckName"])
+                if model not in self.models:
+                    return reply(error=f"model was not found: {model}")
+                if deck not in self.decks:
+                    return reply(error=f"deck was not found: {deck}")
+                fields = note.get("fields") or {}
+                known = {name.lower() for name in self.models[model]}
+                for name in fields:
+                    if name.lower() not in known:
+                        return reply(error=f"field name {name} is invalid")
+                options = note.get("options") or {}
+                if not options.get("allowDuplicate"):
+                    first = self.models[model][0]
+                    for existing in self.notes.values():
+                        if existing["deck"] == deck and existing["model"] == model and \
+                                existing["fields"].get(first) == fields.get(first):
+                            return reply(error="cannot create note because it is a duplicate")
+                self.next_id += 1
+                self.notes[self.next_id] = {
+                    "model": model, "deck": deck, "fields": dict(fields), "tags": list(note.get("tags") or []),
+                }
+                self.pushes.append({"action": "addNote", "note_id": self.next_id, "model": model,
+                                    "deck": deck, "fields": dict(fields)})
+                return reply(self.next_id)
+            if action == "notesInfo":
+                result = []
+                for note_id in params.get("notes") or []:
+                    note = self.notes.get(int(note_id))
+                    if note is None:
+                        continue
+                    result.append({
+                        "noteId": int(note_id), "modelName": note["model"], "tags": list(note["tags"]),
+                        "fields": dict(note["fields"]), "cards": [int(note_id)],
+                    })
+                return reply(result)
+            if action == "changeDeck":
+                deck = str(params["deck"])
+                if deck not in self.decks:
+                    return reply(error=f"deck was not found: {deck}")
+                for card_id in params.get("cards") or []:
+                    if int(card_id) in self.notes:
+                        self.notes[int(card_id)]["deck"] = deck
+                return reply(None)
+            if action == "updateNoteFields":
+                note = params["note"]
+                target = self.notes.get(int(note["id"]))
+                if target is None:
+                    return reply(error="note was not found")
+                target["fields"].update(note.get("fields") or {})
+                self.pushes.append({"action": "update", "note_id": int(note["id"]),
+                                    "fields": dict(note.get("fields") or {})})
+                return reply(None)
+        except KeyError as exc:
+            return reply(error=f"parameter {exc} is missing")
+        return reply(error=f"unexpected {action}")
+
+
+@pytest.fixture()
+def fake_anki(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def install(fake: _FakeAnki) -> _FakeAnki:
+        real = httpx.AsyncClient
+
+        def patched(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+            kwargs["transport"] = fake.transport()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(ankiconnect.httpx, "AsyncClient", patched)
+        return fake
+
+    return install
+
+
+def test_ankiconnect_creates_a_locale_independent_note_type(client: TestClient, fake_anki: Any) -> None:
+    """A zh-CN collection has 问答题/正面/背面 and no Basic/Front/Back: push still works."""
+
+    cards.create_card(front="什么是梯度消失？", back="连乘导致梯度趋近于零。", status="active")
+    fake = fake_anki(_FakeAnki(models={"问答题": ["正面", "背面"]}))
+
+    first = client.post("/api/integrations/anki/push", json={"deck_name": "考研电工"})
+    assert first.status_code == 200, first.text
+    assert first.json()["created"] == 1 and first.json()["failed"] == 0
+    assert fake.created_models == ["Just a Simple Reader"]
+    assert fake.models["Just a Simple Reader"] == ["Front", "Back"]
+    assert fake.pushes[0]["model"] == "Just a Simple Reader"
+    assert fake.pushes[0]["fields"]["Front"] == "什么是梯度消失？"
+
+    second = client.post("/api/integrations/anki/push", json={"deck_name": "考研电工"})
+    assert second.json()["updated"] == 1 and second.json()["created"] == 0
+    assert fake.created_models == ["Just a Simple Reader"], "an existing note type must be reused"
+
+
+def test_ankiconnect_maps_a_configured_existing_note_type(
+    client: TestClient, fake_anki: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANKI_NOTE_TYPE", "问答题")
+    cards.create_card(front="欧姆定律是什么？", back="U = RI", status="active")
+    fake = fake_anki(_FakeAnki(models={"问答题": ["正面", "背面"]}))
+
+    res = client.post("/api/integrations/anki/push", json={})
+    assert res.json()["created"] == 1, res.text
+    assert fake.created_models == [], "a configured existing note type must not be created"
+    assert fake.pushes[0]["model"] == "问答题"
+    assert fake.pushes[0]["fields"] == {"正面": "欧姆定律是什么？", "背面": "U = RI"}
+
+
+def test_ankiconnect_repush_moves_pushed_notes_to_the_target_deck(
+    client: TestClient, fake_anki: Any
+) -> None:
+    cards.create_card(front="A", back="a", status="active")
+    fake = fake_anki(_FakeAnki())
+
+    first = client.post("/api/integrations/anki/push", json={"deck_name": "旧牌组"}).json()
+    assert first["created"] == 1
+    note_id = fake.pushes[0]["note_id"]
+    assert fake.notes[note_id]["deck"] == "旧牌组"
+
+    second = client.post("/api/integrations/anki/push", json={"deck_name": "新牌组"})
+    assert second.status_code == 200, second.text
+    assert second.json() == {"deck": "新牌组", "created": 0, "updated": 1, "skipped": 0, "failed": 0, "errors": []}
+    assert fake.notes[note_id]["deck"] == "新牌组", "changing the target deck must move the pushed note"
+    assert "changeDeck" in fake.actions and "updateNoteFields" in fake.actions

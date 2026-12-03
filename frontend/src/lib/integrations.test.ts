@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isValidZoteroKey, zoteroOpenPdfUrl, zoteroUrlForDocument } from './integrations'
-import type { DocumentMeta } from '../types'
+import {
+  filterZoteroItems,
+  isValidZoteroKey,
+  zoteroOpenPdfUrl,
+  zoteroUrlForDocument,
+} from './integrations'
+import type { DocumentMeta, ZoteroAttachmentItem } from '../types'
 
 const baseDoc: DocumentMeta = {
   id: 'doc123456789',
@@ -39,5 +44,52 @@ describe('Zotero integration helpers', () => {
     )
     expect(zoteroUrlForDocument({ ...baseDoc, format: 'epub' }, 1)).toBeNull()
     expect(zoteroUrlForDocument({ ...baseDoc, external_source: null }, 1)).toBeNull()
+  })
+})
+
+
+function zoteroItem(over: Partial<ZoteroAttachmentItem>): ZoteroAttachmentItem {
+  return {
+    attachment_key: 'ATT00001',
+    parent_key: 'PAR00001',
+    title: 'Untitled',
+    filename: 'a.pdf',
+    link_mode: 'imported_url',
+    format: 'pdf',
+    content_type: 'application/pdf',
+    resolvable: true,
+    error: null,
+    zotero_url: null,
+    already_imported_doc_id: null,
+    ...over,
+  }
+}
+
+describe('Zotero dialog filtering', () => {
+  const attention = zoteroItem({
+    attachment_key: 'URLPDF01',
+    title: 'Attention Is All You Need',
+    filename: 'attention.pdf',
+  })
+  const birds = zoteroItem({
+    attachment_key: 'STRPDF01',
+    title: 'Urban Birdwatching Notes',
+    filename: 'birds.pdf',
+  })
+
+  it('keeps server search results that matched by author or year', () => {
+    // Enter-search "Vaswani" returns this item from the API; the title/filename
+    // do not contain the term, so it must not be filtered out again.
+    expect(filterZoteroItems([attention], 'Vaswani', 'Vaswani')).toEqual([attention])
+    expect(filterZoteroItems([attention], ' vaswani ', 'Vaswani')).toEqual([attention])
+  })
+
+  it('filters the loaded list while the input differs from the applied query', () => {
+    expect(filterZoteroItems([attention, birds], 'bird', '')).toEqual([birds])
+    expect(filterZoteroItems([attention, birds], 'STRPDF', '')).toEqual([birds])
+  })
+
+  it('returns the loaded list when the input is empty', () => {
+    expect(filterZoteroItems([attention, birds], '', 'Vaswani')).toEqual([attention, birds])
   })
 })

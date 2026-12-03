@@ -22,7 +22,12 @@ from . import zotero
 
 DEFAULT_URL = "http://127.0.0.1:8765"
 DEFAULT_DECK = "Just a Simple Reader"
-DEFAULT_MODEL = "Basic"
+# The bridge owns its note type so it never depends on the collection's locale:
+# a zh-CN collection has 问答题/正面/背面, not Basic/Front/Back. A configured
+# existing note type is mapped by field order instead.
+DEFAULT_NOTE_TYPE = "Just a Simple Reader"
+NOTE_FRONT_FIELD = "Front"
+NOTE_BACK_FIELD = "Back"
 ANKICONNECT_VERSION = 6
 PROBE_TIMEOUT_SECONDS = 1.5
 REQUEST_TIMEOUT_SECONDS = 10.0
@@ -43,6 +48,7 @@ class AnkiConnectConfig:
     url: str
     key: str
     default_deck: str
+    note_type: str
 
 
 def _validate_loopback_url(raw_url: str) -> str:
@@ -63,6 +69,7 @@ def settings() -> AnkiConnectConfig:
         url=_validate_loopback_url(os.getenv("ANKI_CONNECT_URL", DEFAULT_URL)),
         key=os.getenv("ANKI_CONNECT_KEY", "").strip(),
         default_deck=os.getenv("ANKI_DEFAULT_DECK", DEFAULT_DECK).strip() or DEFAULT_DECK,
+        note_type=os.getenv("ANKI_NOTE_TYPE", "").strip() or DEFAULT_NOTE_TYPE,
     )
 
 
@@ -74,6 +81,7 @@ def describe() -> dict[str, Any]:
             "configured_valid": False,
             "url": os.getenv("ANKI_CONNECT_URL", DEFAULT_URL).strip(),
             "default_deck": DEFAULT_DECK,
+            "note_type": os.getenv("ANKI_NOTE_TYPE", "").strip() or DEFAULT_NOTE_TYPE,
             "has_key": bool(os.getenv("ANKI_CONNECT_KEY", "").strip()),
             "reason": str(exc),
         }
@@ -81,6 +89,7 @@ def describe() -> dict[str, Any]:
         "configured_valid": True,
         "url": cfg.url,
         "default_deck": cfg.default_deck,
+        "note_type": cfg.note_type,
         "has_key": bool(cfg.key),
         "reason": None,
     }
@@ -145,6 +154,7 @@ async def probe(
             "version": None,
             "decks": [],
             "default_deck": DEFAULT_DECK,
+            "note_type": os.getenv("ANKI_NOTE_TYPE", "").strip() or DEFAULT_NOTE_TYPE,
             "reason": str(exc),
         }
 
@@ -159,6 +169,7 @@ async def probe(
             "version": None,
             "decks": [],
             "default_deck": cfg.default_deck,
+            "note_type": cfg.note_type,
             "reason": str(exc),
         }
 
@@ -169,6 +180,7 @@ async def probe(
         "version": int(version) if isinstance(version, int) else version,
         "decks": deck_list,
         "default_deck": cfg.default_deck,
+        "note_type": cfg.note_type,
         "reason": None,
     }
 
@@ -219,11 +231,67 @@ def card_sync_tag(card_id: str) -> str:
     return f"jsr::card::{cleaned}"
 
 
+def _field_names(value: Any) -> list[str]:
+    return [str(name) for name in value] if isinstance(value, list) else []
+
+
+async def resolve_note_model(
+    note_type: str | None = None,
+    *,
+    config: AnkiConnectConfig | None = None,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[str, str, str]:
+    """Return ``(model, front_field, back_field)`` for the note type to write.
+
+    The bridge creates its own note type on first use, so it works on any
+    collection locale: a zh-CN collection has ``问答题`` / ``正面`` / ``背面``,
+    never ``Basic`` / ``Front`` / ``Back``. A configured existing note type is
+    mapped by field order (first two fields = front, back).
+    """
+
+    cfg = config or settings()
+    target = (note_type or cfg.note_type).strip() or cfg.note_type
+    active_client = client or httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS)
+    try:
+        models = _field_names(await invoke("modelNames", config=cfg, client=active_client))
+        if target not in models:
+            await invoke(
+                "createModel",
+                {
+                    "modelName": target,
+                    "inOrderFields": [NOTE_FRONT_FIELD, NOTE_BACK_FIELD],
+                    "cardTemplates": [
+                        {
+                            "Name": "Card 1",
+                            "Front": f"{{{{{NOTE_FRONT_FIELD}}}}}",
+                            "Back": f"{{{{FrontSide}}}}<hr id=answer>{{{{{NOTE_BACK_FIELD}}}}}",
+                        }
+                    ],
+                },
+                config=cfg,
+                client=active_client,
+            )
+        fields = _field_names(
+            await invoke("modelFieldNames", {"modelName": target}, config=cfg, client=active_client)
+        )
+    finally:
+        if client is None:
+            await active_client.aclose()
+
+    if NOTE_FRONT_FIELD in fields and NOTE_BACK_FIELD in fields:
+        return target, NOTE_FRONT_FIELD, NOTE_BACK_FIELD
+    if len(fields) >= 2:
+        return target, fields[0], fields[1]
+    raise AnkiConnectError(
+        f"笔记类型「{target}」缺少可用的正反面字段，请在 Anki 中检查该笔记类型（或用 ANKI_NOTE_TYPE 指定其他类型）。"
+    )
+
+
 async def push_cards(
     card_list: list[dict[str, Any]],
     *,
     deck_name: str | None = None,
-    model_name: str = DEFAULT_MODEL,
+    model_name: str | None = None,
     zotero_keys_by_doc: dict[str, str] | None = None,
     config: AnkiConnectConfig | None = None,
 ) -> dict[str, Any]:
@@ -231,7 +299,7 @@ async def push_cards(
 
     cfg = config or settings()
     target_deck = (deck_name or cfg.default_deck).strip() or cfg.default_deck
-    target_model = (model_name or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    target_model = (model_name or cfg.note_type).strip() or cfg.note_type
 
     created = 0
     updated = 0
@@ -251,6 +319,9 @@ async def push_cards(
 
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
         await invoke("createDeck", {"deck": target_deck}, config=cfg, client=client)
+        model, front_field, back_field = await resolve_note_model(
+            target_model, config=cfg, client=client
+        )
 
         for card in card_list:
             card_id = str(card.get("id") or "").strip()
@@ -272,12 +343,31 @@ async def push_cards(
                     client=client,
                 )
                 if isinstance(existing, list) and existing:
+                    note_id = existing[0]
+                    # updateNoteFields only rewrites fields; move the cards when
+                    # the requested deck changed, or the result would lie.
+                    info = await invoke(
+                        "notesInfo", {"notes": [note_id]}, config=cfg, client=client
+                    )
+                    card_ids = [
+                        card_id
+                        for entry in (info if isinstance(info, list) else [])
+                        if isinstance(entry, dict)
+                        for card_id in (entry.get("cards") or [])
+                    ]
+                    if card_ids:
+                        await invoke(
+                            "changeDeck",
+                            {"cards": card_ids, "deck": target_deck},
+                            config=cfg,
+                            client=client,
+                        )
                     await invoke(
                         "updateNoteFields",
                         {
                             "note": {
-                                "id": existing[0],
-                                "fields": {"Front": front_html, "Back": back_html},
+                                "id": note_id,
+                                "fields": {front_field: front_html, back_field: back_html},
                             }
                         },
                         config=cfg,
@@ -290,8 +380,8 @@ async def push_cards(
                         {
                             "note": {
                                 "deckName": target_deck,
-                                "modelName": target_model,
-                                "fields": {"Front": front_html, "Back": back_html},
+                                "modelName": model,
+                                "fields": {front_field: front_html, back_field: back_html},
                                 "options": {
                                     "allowDuplicate": False,
                                     "duplicateScope": "deck",
@@ -328,13 +418,16 @@ __all__ = [
     "AnkiConnectError",
     "AnkiConnectUnavailable",
     "DEFAULT_DECK",
-    "DEFAULT_MODEL",
+    "DEFAULT_NOTE_TYPE",
     "DEFAULT_URL",
+    "NOTE_BACK_FIELD",
+    "NOTE_FRONT_FIELD",
     "card_sync_tag",
     "describe",
     "format_note_fields",
     "invoke",
     "probe",
     "push_cards",
+    "resolve_note_model",
     "settings",
 ]
