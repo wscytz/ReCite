@@ -38,6 +38,8 @@ async def retrieve_top_chunks(
     doc_ids: str | Sequence[str],
     question: str,
     top_k: int = TOP_K,
+    *,
+    require_match: bool = False,
 ) -> list[dict[str, Any]]:
     """Rank chunks across the selected documents for one question."""
 
@@ -58,7 +60,12 @@ async def retrieve_top_chunks(
         logger.warning("Search index unavailable, falling back to BM25: %s", exc.__class__.__name__)
 
     if found is None:
-        found = retrieve_top_chunks_bm25(normalized_ids, question, candidate_k)
+        found = retrieve_top_chunks_bm25(
+            normalized_ids,
+            question,
+            candidate_k,
+            require_match=require_match,
+        )
     return await _maybe_rerank(question, found, top_k, rerank_config)
 
 
@@ -160,6 +167,8 @@ def retrieve_top_chunks_bm25(
     doc_ids: str | Sequence[str],
     question: str,
     top_k: int = TOP_K,
+    *,
+    require_match: bool = False,
 ) -> list[dict[str, Any]]:
     """Search one combined BM25 corpus across every selected document."""
 
@@ -175,14 +184,26 @@ def retrieve_top_chunks_bm25(
     if query_tokens:
         scores = entry.bm25.get_scores(query_tokens)
     else:
+        if require_match:
+            return []
         scores = [0.0] * len(entry.chunks)
 
+    positions = list(range(len(entry.chunks)))
+    if require_match:
+        query_set = set(query_tokens)
+        positions = [
+            position
+            for position in positions
+            if float(scores[position]) > 0.0
+            or bool(query_set.intersection(tokenize(index.index_text(entry.chunks[position]))))
+        ]
+
     ranked = sorted(
-        range(len(entry.chunks)),
+        positions,
         key=lambda position: float(scores[position]),
         reverse=True,
     )
-    return [entry.chunks[position] for position in ranked[: min(top_k, len(entry.chunks))]]
+    return [entry.chunks[position] for position in ranked[: min(top_k, len(ranked))]]
 
 
 def clear_cache() -> None:

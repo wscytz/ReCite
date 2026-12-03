@@ -1,6 +1,7 @@
-import { AudioLines, BookOpen, GraduationCap, LayoutDashboard, Settings2 } from 'lucide-react'
+import { AudioLines, BookOpen, GraduationCap, LayoutDashboard, Search, Settings2 } from 'lucide-react'
 
 interface TopBarProps {
+  onOpenSearch: () => void
   onOpenSettings: () => void
   onOpenReview: () => void
   onOpenBoard: () => void
@@ -9,6 +10,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  onOpenSearch,
   onOpenSettings,
   onOpenReview,
   onOpenBoard,
@@ -27,6 +29,19 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          title="全文搜索（快捷键 / 或 ⌘K）"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1] hover:text-ink"
+        >
+          <Search size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>搜索</span>
+          <kbd className="hidden rounded border border-[#E1E1DC] px-1 py-[1px] font-mono text-[9px] leading-none text-[#9A9A95] sm:inline">
+            /
+          </kbd>
+        </button>
+
         <button
           type="button"
           onClick={onOpenBoard}

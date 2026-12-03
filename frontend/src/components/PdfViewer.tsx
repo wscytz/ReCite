@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -9,6 +10,8 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import {
   AlertCircle,
   Crop,
+  Highlighter,
+  List,
   Loader2,
   Minus,
   Plus,
@@ -18,10 +21,22 @@ import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ApiError, fetchDocumentBytes } from '../lib/api'
+import {
+  annotationToChunk,
+  buildPdfAnnotationPayload,
+} from '../lib/annotations'
+import type { ParsedAnnotation } from '../lib/annotations'
+import { extractPdfRegionText, loadPdfOutline } from '../lib/pdfRegion'
+import type { PdfOutlineEntry } from '../lib/pdfRegion'
 import { cropPdfCanvas, extractPageText } from '../lib/snip'
+import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
+import { AnnotationsPopover } from './AnnotationsPopover'
 import { DocumentLibrary } from './DocumentLibrary'
+import { PdfAnnotationComposer, PdfAnnotationInspector } from './PdfAnnotationBar'
+import type { AnnotationDraft } from './PdfAnnotationBar'
 import type {
   BBox,
+  Chunk,
   DocumentMeta,
   HighlightTarget,
   MaterialKind,
@@ -36,6 +51,9 @@ const ZOOM_STEP = 0.15
 const FIT_PADDING = 48
 const MAX_FIT_WIDTH = 1400
 const MIN_SNIP_SIZE = 0.006
+const EMPTY_ANNOTATIONS: ParsedAnnotation[] = []
+
+type DragMode = 'snip' | 'annotate' | null
 
 interface PdfViewerProps {
   document: DocumentMeta
@@ -46,6 +64,7 @@ interface PdfViewerProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onJump: (chunk: Chunk) => void
   onSnip: (attachment: SnipAttachment) => void
   onNotice: (message: string) => void
   onDeleteDocument: (docId: string) => void
@@ -83,35 +102,114 @@ export function PdfViewer({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onJump,
   onSnip,
   onNotice,
   onDeleteDocument,
   onReparseDocument,
 }: PdfViewerProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const outlineRootRef = useRef<HTMLDivElement>(null)
   const pageRefs = useRef(new Map<number, HTMLDivElement>())
   const lastHandledJump = useRef(-1)
   const snipDragRef = useRef<SnipDrag | null>(null)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [pageSizes, setPageSizes] = useState<PageSize[]>([])
+  const [outline, setOutline] = useState<PdfOutlineEntry[]>([])
+  const [outlineOpen, setOutlineOpen] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
   const [zoom, setZoom] = useState(1)
   const [currentPage, setCurrentPage] = useState(1)
+  const [pageInput, setPageInput] = useState('1')
+  const [editingPage, setEditingPage] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
-  const [snipMode, setSnipMode] = useState(false)
+  const [dragMode, setDragMode] = useState<DragMode>(null)
   const [snipDrag, setSnipDrag] = useState<SnipDrag | null>(null)
   const [capturingSnip, setCapturingSnip] = useState(false)
+  const [annotationsOpen, setAnnotationsOpen] = useState(false)
+  const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
+  const [savingAnnotation, setSavingAnnotation] = useState(false)
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
+
+  const {
+    annotations,
+    loading: annotationsLoading,
+    savePayload,
+    saveFromChunk,
+    editNote,
+    remove: removeAnnotation,
+    addCard,
+  } = useDocumentAnnotations(document, onNotice)
+
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, ParsedAnnotation[]>()
+    for (const item of annotations) {
+      if (item.page === null || item.bboxes.length === 0) {
+        continue
+      }
+      const bucket = map.get(item.page)
+      if (bucket) {
+        bucket.push(item)
+      } else {
+        map.set(item.page, [item])
+      }
+    }
+    return map
+  }, [annotations])
+
+  const selectedAnnotation = useMemo(
+    () =>
+      selectedAnnotationId
+        ? annotations.find((item) => item.storageId === selectedAnnotationId) ?? null
+        : null,
+    [annotations, selectedAnnotationId],
+  )
 
   useEffect(() => {
     setZoom(1)
     setCurrentPage(1)
+    setPageInput('1')
+    setEditingPage(false)
     setLoadError(null)
-    setSnipMode(false)
+    setOutline([])
+    setOutlineOpen(false)
+    setDragMode(null)
     setSnipDrag(null)
+    setAnnotationDraft(null)
+    setSelectedAnnotationId(null)
+    setAnnotationsOpen(false)
     snipDragRef.current = null
   }, [document.id])
+
+  useEffect(() => {
+    if (!editingPage) {
+      setPageInput(String(currentPage))
+    }
+  }, [currentPage, editingPage])
+
+  useEffect(() => {
+    if (!outlineOpen) {
+      return
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!outlineRootRef.current?.contains(event.target as Node)) {
+        setOutlineOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOutlineOpen(false)
+      }
+    }
+    window.document.addEventListener('pointerdown', handlePointerDown, true)
+    window.document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.document.removeEventListener('pointerdown', handlePointerDown, true)
+      window.document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [outlineOpen])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -176,6 +274,11 @@ export function PdfViewer({
         setPdf(loadedPdf)
         setPageSizes(sizes)
         setLoading(false)
+        void loadPdfOutline(loadedPdf).then((entries) => {
+          if (!disposed) {
+            setOutline(entries)
+          }
+        })
       } catch (error) {
         if (disposed || controller.signal.aborted) {
           return
@@ -216,8 +319,46 @@ export function PdfViewer({
     }
   }, [])
 
-  const closeSnipMode = useCallback(() => {
-    setSnipMode(false)
+  const scrollToPage = useCallback(
+    (pageNumber: number) => {
+      if (!pdf) {
+        return
+      }
+      const clamped = Math.min(pdf.numPages, Math.max(1, Math.round(pageNumber)))
+      const scroller = scrollerRef.current
+      const pageElement = pageRefs.current.get(clamped)
+      if (!scroller || !pageElement) {
+        return
+      }
+      const scrollerRect = scroller.getBoundingClientRect()
+      const pageRect = pageElement.getBoundingClientRect()
+      const targetTop = scroller.scrollTop + (pageRect.top - scrollerRect.top) - 16
+      scroller.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      })
+      setCurrentPage(clamped)
+    },
+    [pdf, reducedMotion],
+  )
+
+  const commitPageInput = useCallback(() => {
+    setEditingPage(false)
+    if (!pdf) {
+      return
+    }
+    const parsed = Number.parseInt(pageInput.trim(), 10)
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const clamped = Math.min(pdf.numPages, Math.max(1, parsed))
+      setPageInput(String(clamped))
+      scrollToPage(clamped)
+    } else {
+      setPageInput(String(currentPage))
+    }
+  }, [currentPage, pageInput, pdf, scrollToPage])
+
+  const closeDragMode = useCallback(() => {
+    setDragMode(null)
     setSnipDrag(null)
     snipDragRef.current = null
   }, [])
@@ -226,11 +367,20 @@ export function PdfViewer({
     if (loading || !pdf || capturingSnip) {
       return
     }
-    if (snipMode) {
-      closeSnipMode()
-    } else {
-      setSnipMode(true)
+    setSnipDrag(null)
+    snipDragRef.current = null
+    setAnnotationDraft(null)
+    setDragMode((current) => (current === 'snip' ? null : 'snip'))
+  }
+
+  const toggleAnnotateMode = () => {
+    if (loading || !pdf || capturingSnip) {
+      return
     }
+    setSnipDrag(null)
+    snipDragRef.current = null
+    setSelectedAnnotationId(null)
+    setDragMode((current) => (current === 'annotate' ? null : 'annotate'))
   }
 
   useEffect(() => {
@@ -239,8 +389,25 @@ export function PdfViewer({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return
+      }
+      if (event.key === 'Escape') {
+        if (annotationDraft) {
+          event.preventDefault()
+          setAnnotationDraft(null)
+          return
+        }
+        if (selectedAnnotationId) {
+          event.preventDefault()
+          setSelectedAnnotationId(null)
+          return
+        }
+        if (dragMode) {
+          event.preventDefault()
+          closeDragMode()
+          return
+        }
       }
       if (window.document.querySelector('[role="dialog"]')) {
         return
@@ -255,20 +422,25 @@ export function PdfViewer({
         return
       }
 
-      if (event.key.toLowerCase() === 's') {
+      const lower = event.key.toLowerCase()
+      if (lower === 's') {
         event.preventDefault()
         setSnipDrag(null)
         snipDragRef.current = null
-        setSnipMode((current) => !current)
-      } else if (event.key === 'Escape' && snipMode) {
+        setAnnotationDraft(null)
+        setDragMode((current) => (current === 'snip' ? null : 'snip'))
+      } else if (lower === 'h') {
         event.preventDefault()
-        closeSnipMode()
+        setSnipDrag(null)
+        snipDragRef.current = null
+        setSelectedAnnotationId(null)
+        setDragMode((current) => (current === 'annotate' ? null : 'annotate'))
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [closeSnipMode, loading, pdf, snipMode])
+  }, [annotationDraft, closeDragMode, dragMode, loading, pdf, selectedAnnotationId])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -311,6 +483,12 @@ export function PdfViewer({
       }
     }
   }, [pdf, pageSizes.length, displayWidth])
+
+  useEffect(() => {
+    if (highlight && !highlight.chunk.id.startsWith('ann_')) {
+      setSelectedAnnotationId(null)
+    }
+  }, [highlight])
 
   useEffect(() => {
     if (!highlight || !pdf || pageSizes.length === 0) {
@@ -357,7 +535,7 @@ export function PdfViewer({
 
   const beginSnip = useCallback(
     (pageNumber: number, x: number, y: number) => {
-      if (!snipMode) {
+      if (!dragMode) {
         return
       }
       const drag: SnipDrag = {
@@ -370,7 +548,7 @@ export function PdfViewer({
       snipDragRef.current = drag
       setSnipDrag(drag)
     },
-    [snipMode],
+    [dragMode],
   )
 
   const moveSnip = useCallback((pageNumber: number, x: number, y: number) => {
@@ -426,14 +604,45 @@ export function PdfViewer({
           width: cropped.width,
           height: cropped.height,
         })
-        closeSnipMode()
+        closeDragMode()
       } catch {
         onNotice('框选截图失败，请重试。')
       } finally {
         setCapturingSnip(false)
       }
     },
-    [closeSnipMode, document.id, document.name, onNotice, onSnip, pdf],
+    [closeDragMode, document.id, document.name, onNotice, onSnip, pdf],
+  )
+
+  const captureAnnotation = useCallback(
+    async (pageNumber: number, bbox: BBox) => {
+      if (!pdf) {
+        return
+      }
+      try {
+        const extracted = await extractPdfRegionText(pdf, pageNumber, bbox)
+        setAnnotationDraft({
+          page: pageNumber,
+          bboxes: extracted.bboxes,
+          quote: extracted.quote,
+          prefix: extracted.prefix,
+          suffix: extracted.suffix,
+        })
+        setSelectedAnnotationId(null)
+        closeDragMode()
+      } catch {
+        setAnnotationDraft({
+          page: pageNumber,
+          bboxes: [bbox],
+          quote: '',
+          prefix: '',
+          suffix: '',
+        })
+        setSelectedAnnotationId(null)
+        closeDragMode()
+      }
+    },
+    [closeDragMode, pdf],
   )
 
   const finishSnip = useCallback(
@@ -458,10 +667,62 @@ export function PdfViewer({
         return
       }
 
-      void captureSnip(pageNumber, bbox)
+      if (dragMode === 'annotate') {
+        void captureAnnotation(pageNumber, bbox)
+      } else {
+        void captureSnip(pageNumber, bbox)
+      }
     },
-    [captureSnip],
+    [captureAnnotation, captureSnip, dragMode],
   )
+
+  const handleSaveDraftAnnotation = useCallback(
+    async (quote: string, note: string) => {
+      if (!annotationDraft) {
+        return
+      }
+      setSavingAnnotation(true)
+      try {
+        const payload = buildPdfAnnotationPayload({
+          docId: document.id,
+          page: annotationDraft.page,
+          bboxes: annotationDraft.bboxes,
+          quote,
+          prefix: annotationDraft.prefix,
+          suffix: annotationDraft.suffix,
+          note,
+        })
+        const saved = await savePayload(payload)
+        if (saved) {
+          setAnnotationDraft(null)
+          setSelectedAnnotationId(saved.storageId)
+        }
+      } finally {
+        setSavingAnnotation(false)
+      }
+    },
+    [annotationDraft, document.id, savePayload],
+  )
+
+  const handleJumpAnnotation = useCallback(
+    (parsed: ParsedAnnotation) => {
+      setSelectedAnnotationId(parsed.storageId)
+      const chunk = annotationToChunk(parsed, document)
+      if (chunk) {
+        onJump(chunk)
+      } else if (parsed.page !== null) {
+        scrollToPage(parsed.page)
+      }
+    },
+    [document, onJump, scrollToPage],
+  )
+
+  const handleSelectAnnotation = useCallback((parsed: ParsedAnnotation) => {
+    setAnnotationDraft(null)
+    setSelectedAnnotationId((current) =>
+      current === parsed.storageId ? null : parsed.storageId,
+    )
+  }, [])
 
   const zoomOut = () => {
     setZoom((value) => Math.max(ZOOM_MIN, Number((value - ZOOM_STEP).toFixed(2))))
@@ -490,10 +751,90 @@ export function PdfViewer({
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="min-w-[52px] text-right font-mono text-[11px] tabular-nums text-muted">
-            {pdf ? `${currentPage} / ${pdf.numPages}` : `${document.pages} 页`}
-          </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pdf ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                commitPageInput()
+              }}
+              className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-muted"
+            >
+              <input
+                type="text"
+                inputMode="numeric"
+                value={pageInput}
+                onFocus={(event) => {
+                  setEditingPage(true)
+                  event.currentTarget.select()
+                }}
+                onChange={(event) => setPageInput(event.target.value.replace(/[^\d]/g, ''))}
+                onBlur={commitPageInput}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setEditingPage(false)
+                    setPageInput(String(currentPage))
+                    event.currentTarget.blur()
+                  }
+                }}
+                aria-label="当前页码，输入页码回车跳转"
+                title="输入页码回车跳转"
+                className="h-6 w-9 rounded border border-transparent bg-transparent px-1 text-right font-mono text-[11px] tabular-nums text-ink hover:border-line focus:border-accent/55 focus:bg-white focus:outline-none"
+              />
+              <span className="select-none">/ {pdf.numPages}</span>
+            </form>
+          ) : (
+            <span className="min-w-[52px] text-right font-mono text-[11px] tabular-nums text-muted">
+              {document.pages} 页
+            </span>
+          )}
+
+          {outline.length > 0 ? (
+            <div ref={outlineRootRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setOutlineOpen((value) => !value)}
+                disabled={controlsDisabled}
+                aria-haspopup="dialog"
+                aria-expanded={outlineOpen}
+                title="文档目录"
+                className={`flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  outlineOpen
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : 'border-line bg-white text-[#4A4A4A] hover:border-[#CFCFCB] hover:bg-[#F9F9F7]'
+                }`}
+              >
+                <List size={12} strokeWidth={1.9} aria-hidden="true" />
+                <span>目录</span>
+              </button>
+              {outlineOpen ? (
+                <div
+                  role="dialog"
+                  aria-label="PDF 目录"
+                  className="menu-enter absolute right-0 top-[calc(100%+7px)] z-50 max-h-[420px] w-[300px] overflow-y-auto rounded-lg border border-[#DDDDD8] bg-white p-2 shadow-[0_18px_54px_rgba(20,20,20,0.16)]"
+                >
+                  {outline.map((entry, index) => (
+                    <button
+                      key={`${entry.page}-${entry.title}-${index}`}
+                      type="button"
+                      onClick={() => {
+                        setOutlineOpen(false)
+                        scrollToPage(entry.page)
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-[11.5px] text-[#454540] hover:bg-[#F5F5F2]"
+                      style={{ paddingLeft: `${8 + (entry.level - 1) * 14}px` }}
+                      title={entry.title}
+                    >
+                      <span className="min-w-0 truncate">{entry.title}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-muted">
+                        {entry.page}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex h-7 items-center rounded-md border border-line bg-white">
             <button
@@ -501,11 +842,11 @@ export function PdfViewer({
               onClick={zoomOut}
               disabled={controlsDisabled || zoom <= ZOOM_MIN}
               aria-label="缩小"
-              className="flex h-full w-7 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
+              className="flex h-full w-6 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
             >
               <Minus size={12} aria-hidden="true" />
             </button>
-            <span className="w-9 select-none text-center font-mono text-[9.5px] tabular-nums text-muted">
+            <span className="w-8 select-none text-center font-mono text-[9.5px] tabular-nums text-muted">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -513,7 +854,7 @@ export function PdfViewer({
               onClick={zoomIn}
               disabled={controlsDisabled || zoom >= ZOOM_MAX}
               aria-label="放大"
-              className="flex h-full w-7 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
+              className="flex h-full w-6 items-center justify-center text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
             >
               <Plus size={12} aria-hidden="true" />
             </button>
@@ -524,12 +865,54 @@ export function PdfViewer({
             onClick={() => setZoom(1)}
             disabled={controlsDisabled || zoom === 1}
             title="缩放至适合栏宽"
-            className="h-7 rounded-md px-2 font-mono text-[10px] text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35"
+            className="hidden h-7 rounded-md px-1.5 font-mono text-[10px] text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] disabled:cursor-not-allowed disabled:opacity-35 xl:inline-flex xl:items-center"
           >
             适合宽度
           </button>
 
           <span className="h-4 w-px bg-line" aria-hidden="true" />
+
+          <AnnotationsPopover
+            document={document}
+            annotations={annotations}
+            loading={annotationsLoading}
+            open={annotationsOpen}
+            activeHighlight={highlight}
+            selectedAnnotationId={selectedAnnotationId}
+            onOpenChange={setAnnotationsOpen}
+            onJumpAnnotation={handleJumpAnnotation}
+            onSaveHighlight={saveFromChunk}
+            onUpdateNote={editNote}
+            onDeleteAnnotation={removeAnnotation}
+            onAddCard={addCard}
+          />
+
+          <button
+            type="button"
+            onClick={toggleAnnotateMode}
+            disabled={controlsDisabled || capturingSnip}
+            aria-label="框选高亮标注（快捷键 H）"
+            aria-keyshortcuts="H"
+            aria-pressed={dragMode === 'annotate'}
+            title="框选高亮标注（H）"
+            className={`flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              dragMode === 'annotate'
+                ? 'border-[#CA8A04]/60 bg-[#FEFCE8] text-[#854D0E]'
+                : 'border-line bg-white text-[#4A4A4A] hover:border-[#CFCFCB] hover:bg-[#F9F9F7]'
+            }`}
+          >
+            <Highlighter size={12} strokeWidth={1.9} aria-hidden="true" />
+            <span>高亮</span>
+            <kbd
+              className={`ml-0.5 hidden rounded border px-1 py-[1px] font-mono text-[8px] leading-none lg:inline ${
+                dragMode === 'annotate'
+                  ? 'border-[#CA8A04]/35 text-[#854D0E]/75'
+                  : 'border-[#E1E1DC] text-[#9A9A95]'
+              }`}
+            >
+              H
+            </kbd>
+          </button>
 
           <button
             type="button"
@@ -537,10 +920,10 @@ export function PdfViewer({
             disabled={controlsDisabled || capturingSnip}
             aria-label="框选提问（快捷键 S）"
             aria-keyshortcuts="S"
-            aria-pressed={snipMode}
+            aria-pressed={dragMode === 'snip'}
             title="框选提问（S）"
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-              snipMode
+            className={`flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              dragMode === 'snip'
                 ? 'border-accent/40 bg-accent/10 text-accent'
                 : 'border-line bg-white text-[#4A4A4A] hover:border-[#CFCFCB] hover:bg-[#F9F9F7]'
             }`}
@@ -552,8 +935,8 @@ export function PdfViewer({
             )}
             <span>{capturingSnip ? '截取中' : '框选提问'}</span>
             <kbd
-              className={`ml-0.5 rounded border px-1 py-[1px] font-mono text-[8px] leading-none ${
-                snipMode
+              className={`ml-0.5 hidden rounded border px-1 py-[1px] font-mono text-[8px] leading-none lg:inline ${
+                dragMode === 'snip'
                   ? 'border-accent/25 text-accent/70'
                   : 'border-[#E1E1DC] text-[#9A9A95]'
               }`}
@@ -570,18 +953,50 @@ export function PdfViewer({
         role="region"
         aria-label="PDF 原文"
         className={`relative min-h-0 flex-1 overflow-auto bg-[#F2F2EF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/25 ${
-          snipMode ? 'cursor-crosshair' : ''
+          dragMode ? 'cursor-crosshair' : ''
         }`}
       >
-        {snipMode ? (
+        {dragMode ? (
           <div
             className="pointer-events-none sticky top-3 z-30 flex h-0 justify-center"
             role="status"
           >
-            <span className="inline-flex -translate-y-0 items-center gap-1.5 rounded-md border border-accent/25 bg-white/95 px-3 py-1.5 font-mono text-[10.5px] text-accent shadow-[0_4px_14px_rgba(20,20,20,0.08)] backdrop-blur-[2px]">
-              <Crop size={11} strokeWidth={1.9} aria-hidden="true" />
-              拖拽框选区域 · S / Esc 退出
-            </span>
+            {dragMode === 'snip' ? (
+              <span className="inline-flex -translate-y-0 items-center gap-1.5 rounded-md border border-accent/25 bg-white/95 px-3 py-1.5 font-mono text-[10.5px] text-accent shadow-[0_4px_14px_rgba(20,20,20,0.08)] backdrop-blur-[2px]">
+                <Crop size={11} strokeWidth={1.9} aria-hidden="true" />
+                拖拽框选区域提问 · S / Esc 退出
+              </span>
+            ) : (
+              <span className="inline-flex -translate-y-0 items-center gap-1.5 rounded-md border border-[#E6CA63] bg-[#FFFDF0]/95 px-3 py-1.5 font-mono text-[10.5px] text-[#854D0E] shadow-[0_4px_14px_rgba(20,20,20,0.08)] backdrop-blur-[2px]">
+                <Highlighter size={11} strokeWidth={1.9} aria-hidden="true" />
+                拖拽框选区域保存高亮与笔记 · H / Esc 退出
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        {annotationDraft ? (
+          <div className="pointer-events-none sticky top-3 z-30 h-0 overflow-visible">
+            <div className="pointer-events-auto">
+              <PdfAnnotationComposer
+                draft={annotationDraft}
+                saving={savingAnnotation}
+                onSave={handleSaveDraftAnnotation}
+                onCancel={() => setAnnotationDraft(null)}
+              />
+            </div>
+          </div>
+        ) : selectedAnnotation ? (
+          <div className="pointer-events-none sticky top-3 z-30 h-0 overflow-visible">
+            <div className="pointer-events-auto">
+              <PdfAnnotationInspector
+                annotation={selectedAnnotation}
+                onClose={() => setSelectedAnnotationId(null)}
+                onUpdateNote={editNote}
+                onDelete={removeAnnotation}
+                onAddCard={addCard}
+              />
+            </div>
           </div>
         ) : null}
 
@@ -630,7 +1045,13 @@ export function PdfViewer({
                   highlight={
                     highlight?.chunk.page === pageNumber ? highlight : null
                   }
-                  snipMode={snipMode}
+                  annotations={annotationsByPage.get(pageNumber) ?? EMPTY_ANNOTATIONS}
+                  selectedAnnotationId={selectedAnnotationId}
+                  draftBBoxes={
+                    annotationDraft?.page === pageNumber ? annotationDraft.bboxes : null
+                  }
+                  onSelectAnnotation={handleSelectAnnotation}
+                  dragMode={dragMode}
                   snipSelection={
                     snipDrag?.page === pageNumber ? normalizeDrag(snipDrag) : null
                   }
@@ -656,7 +1077,11 @@ interface PdfPageProps {
   displayWidth: number
   displayHeight: number
   highlight: HighlightTarget | null
-  snipMode: boolean
+  annotations: ParsedAnnotation[]
+  selectedAnnotationId: string | null
+  draftBBoxes: BBox[] | null
+  onSelectAnnotation: (annotation: ParsedAnnotation) => void
+  dragMode: DragMode
   snipSelection: BBox | null
   onSnipStart: (pageNumber: number, x: number, y: number) => void
   onSnipMove: (pageNumber: number, x: number, y: number) => void
@@ -682,7 +1107,11 @@ const PdfPage = memo(function PdfPage({
   displayWidth,
   displayHeight,
   highlight,
-  snipMode,
+  annotations,
+  selectedAnnotationId,
+  draftBBoxes,
+  onSelectAnnotation,
+  dragMode,
   snipSelection,
   onSnipStart,
   onSnipMove,
@@ -754,6 +1183,53 @@ const PdfPage = memo(function PdfPage({
         />
       ) : null}
 
+      {annotations.length > 0 ? (
+        <div
+          className={`absolute inset-0 z-[4] ${dragMode ? 'pointer-events-none' : ''}`}
+          aria-label={`第 ${pageNumber} 页标注`}
+        >
+          {annotations.map((item) => {
+            const isSelected = selectedAnnotationId === item.storageId
+            const title = item.note ? `${item.quote} — ${item.note}` : item.quote
+            return item.bboxes.map((bbox, index) => (
+              <button
+                key={`${item.storageId}-${index}`}
+                type="button"
+                title={title}
+                aria-label={`查看第 ${pageNumber} 页标注：${item.quote.slice(0, 40)}`}
+                onClick={() => onSelectAnnotation(item)}
+                className={`annotation-highlight ${
+                  isSelected ? 'annotation-highlight--selected' : ''
+                } ${dragMode ? 'pointer-events-none' : 'cursor-pointer'}`}
+                style={{
+                  left: `${bbox[0] * 100}%`,
+                  top: `${bbox[1] * 100}%`,
+                  width: `${(bbox[2] - bbox[0]) * 100}%`,
+                  height: `${(bbox[3] - bbox[1]) * 100}%`,
+                }}
+              />
+            ))
+          })}
+        </div>
+      ) : null}
+
+      {draftBBoxes ? (
+        <div className="pointer-events-none absolute inset-0 z-[6]" aria-hidden="true">
+          {draftBBoxes.map((bbox, index) => (
+            <span
+              key={`draft-${index}`}
+              className="annotation-highlight annotation-highlight--selected"
+              style={{
+                left: `${bbox[0] * 100}%`,
+                top: `${bbox[1] * 100}%`,
+                width: `${(bbox[2] - bbox[0]) * 100}%`,
+                height: `${(bbox[3] - bbox[1]) * 100}%`,
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
+
       {highlight ? (
         <div className="pointer-events-none absolute inset-0 z-[5]" aria-hidden="true">
           {highlight.chunk.bboxes.map((bbox, index) => (
@@ -775,7 +1251,7 @@ const PdfPage = memo(function PdfPage({
         </div>
       ) : null}
 
-      {snipMode ? (
+      {dragMode ? (
         <div
           className="absolute inset-0 z-20 cursor-crosshair touch-none select-none"
           onPointerDown={(event) => {
@@ -796,11 +1272,19 @@ const PdfPage = memo(function PdfPage({
             onSnipEnd(pageNumber, point.x, point.y)
           }}
           onPointerCancel={onSnipCancel}
-          aria-label={`在第 ${pageNumber} 页框选区域`}
+          aria-label={
+            dragMode === 'annotate'
+              ? `在第 ${pageNumber} 页框选高亮标注区域`
+              : `在第 ${pageNumber} 页框选区域`
+          }
         >
           {snipSelection ? (
             <span
-              className="pointer-events-none absolute border border-accent bg-accent/10"
+              className={`pointer-events-none absolute border ${
+                dragMode === 'annotate'
+                  ? 'border-[#CA8A04] bg-[#FACC15]/20'
+                  : 'border-accent bg-accent/10'
+              }`}
               style={{
                 left: `${snipSelection[0] * 100}%`,
                 top: `${snipSelection[1] * 100}%`,

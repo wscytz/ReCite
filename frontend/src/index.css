@@ -93,6 +93,25 @@
   animation: source-pulse 1.8s ease-out;
 }
 
+.annotation-highlight {
+  position: absolute;
+  z-index: 4;
+  box-sizing: border-box;
+  border-bottom: 1.5px solid rgba(202, 138, 4, 0.72);
+  border-radius: 2px;
+  background: rgba(250, 204, 21, 0.24);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.annotation-highlight:hover {
+  background: rgba(250, 204, 21, 0.38);
+}
+
+.annotation-highlight--selected {
+  background: rgba(250, 204, 21, 0.42);
+  box-shadow: 0 0 0 1.5px rgba(202, 138, 4, 0.85);
+}
+
 @keyframes source-pulse {
   0% {
     background: rgba(var(--hl-rgb), 0.44);

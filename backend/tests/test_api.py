@@ -533,3 +533,90 @@ def test_deck_endpoints(client: TestClient) -> None:
     assert client.delete(f"/api/decks/{deck['id']}").status_code == 204
     assert client.delete("/api/decks/default").status_code == 409
     assert client.delete("/api/decks/nope").status_code == 404
+
+
+def test_annotation_patch_updates_note_and_validates(client: TestClient) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+
+    payload = {
+        "motivation": "highlighting",
+        "target": {
+            "selector": [
+                {"type": "FragmentSelector", "value": "page=1"},
+                {
+                    "type": "SVGSelector",
+                    "value": (
+                        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000' "
+                        "preserveAspectRatio='none'><rect x='10' y='20' width='200' height='50'/></svg>"
+                    ),
+                },
+                {"type": "TextQuoteSelector", "exact": "候鸟迁徙"},
+            ]
+        },
+        "body": "初版笔记",
+    }
+    created = client.post(f"/api/documents/{document['id']}/annotations", json=payload)
+    assert created.status_code == 201
+    ann_id = created.json()["id"]
+
+    patched = client.patch(
+        f"/api/documents/{document['id']}/annotations/{ann_id}",
+        json={"body": "修订后的笔记", "motivation": "commenting"},
+    )
+    assert patched.status_code == 200
+    body = patched.json()["annotation"]
+    assert body["motivation"] == "commenting"
+    assert body["body"][0]["value"] == "修订后的笔记"
+    assert body["target"] == created.json()["annotation"]["target"]
+
+    listed = client.get(f"/api/documents/{document['id']}/annotations").json()["annotations"]
+    assert len(listed) == 1 and listed[0]["body"][0]["value"] == "修订后的笔记"
+
+    cleared = client.patch(
+        f"/api/documents/{document['id']}/annotations/{ann_id}",
+        json={"body": ""},
+    )
+    assert cleared.status_code == 200
+    assert "body" not in cleared.json()["annotation"]
+
+    assert (
+        client.patch(
+            f"/api/documents/{document['id']}/annotations/{ann_id}",
+            json={"motivation": "invalid"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/documents/{document['id']}/annotations/missing",
+            json={"body": "x"},
+        ).status_code
+        == 404
+    )
+
+
+def test_search_endpoint_works_without_model_config(client: TestClient) -> None:
+    document = upload(client).json()["document"]
+    drain_queue()
+
+    # Works with zero API key / model configured.
+    res = client.get("/api/search", params={"q": "候鸟"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["query"] == "候鸟"
+    assert data["results"] and data["results"][0]["doc_id"] == document["id"]
+    assert {"id", "doc_id", "doc_name", "page", "text", "bboxes"} <= set(data["results"][0])
+
+    # Explicit doc_ids scoping (comma-separated and repeated).
+    scoped = client.get("/api/search", params={"q": "候鸟", "doc_ids": f"{document['id']},{document['id']}"})
+    assert scoped.status_code == 200 and scoped.json()["results"]
+
+    # Non-matching term returns empty list (no fake zero-score hits).
+    miss = client.get("/api/search", params={"q": "zzzzxxyyqq12345"})
+    assert miss.status_code == 200 and miss.json()["results"] == []
+
+    # Validation & unknown doc handling.
+    assert client.get("/api/search", params={"q": "   "}).status_code == 400
+    assert client.get("/api/search", params={"q": "候鸟", "doc_ids": "nope"}).status_code == 404
+

@@ -4,8 +4,12 @@ import { makeBook } from 'foliate-js/view.js'
 import type { FoliateBook, FoliateView } from 'foliate-js/view.js'
 import { Overlayer } from 'foliate-js/overlayer.js'
 import { ApiError, fetchDocumentBytes } from '../lib/api'
+import { annotationToChunk } from '../lib/annotations'
+import type { ParsedAnnotation } from '../lib/annotations'
+import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
+import { AnnotationsPopover } from './AnnotationsPopover'
 import { DocumentLibrary } from './DocumentLibrary'
-import type { DocumentMeta, HighlightTarget, MaterialKind, TocEntry } from '../types'
+import type { Chunk, DocumentMeta, HighlightTarget, MaterialKind, TocEntry } from '../types'
 
 interface EpubViewerProps {
   document: DocumentMeta
@@ -16,6 +20,7 @@ interface EpubViewerProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onJump: (chunk: Chunk) => void
   onNotice: (message: string) => void
   onDeleteDocument: (docId: string) => void
   onReparseDocument: (docId: string) => void
@@ -51,12 +56,15 @@ export function EpubViewer({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onJump,
   onNotice,
   onDeleteDocument,
   onReparseDocument,
 }: EpubViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const tocRootRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<FoliateView | null>(null)
+  const appliedAnnKeysRef = useRef<Set<string>>(new Set())
   const lastHandledJump = useRef(-1)
   const readyRef = useRef(false)
   const pendingJump = useRef<HighlightTarget | null>(null)
@@ -66,6 +74,44 @@ export function EpubViewer({
   const [fraction, setFraction] = useState<number | null>(null)
   const [toc, setToc] = useState<TocEntry[]>([])
   const [tocOpen, setTocOpen] = useState(false)
+  const [annotationsOpen, setAnnotationsOpen] = useState(false)
+  const [relocateNonce, setRelocateNonce] = useState(0)
+
+  const {
+    annotations,
+    loading: annotationsLoading,
+    saveFromChunk,
+    editNote,
+    remove: removeAnnotation,
+    addCard,
+  } = useDocumentAnnotations(document, onNotice)
+
+  useEffect(() => {
+    setTocOpen(false)
+    setAnnotationsOpen(false)
+  }, [document.id])
+
+  useEffect(() => {
+    if (!tocOpen) {
+      return
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!tocRootRef.current?.contains(event.target as Node)) {
+        setTocOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTocOpen(false)
+      }
+    }
+    window.document.addEventListener('pointerdown', handlePointerDown, true)
+    window.document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.document.removeEventListener('pointerdown', handlePointerDown, true)
+      window.document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [tocOpen])
 
   useEffect(() => {
     let disposed = false
@@ -93,6 +139,7 @@ export function EpubViewer({
       if (typeof detail?.fraction === 'number' && Number.isFinite(detail.fraction)) {
         setFraction(detail.fraction)
       }
+      setRelocateNonce((value) => value + 1)
     }
     view.addEventListener('relocate', handleRelocate)
 
@@ -249,6 +296,66 @@ export function EpubViewer({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [loading])
 
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || !readyRef.current || loading) {
+      return
+    }
+    const contents = view.renderer?.getContents?.() ?? []
+    for (const content of contents) {
+      if (!content.overlayer) {
+        continue
+      }
+      for (const oldKey of appliedAnnKeysRef.current) {
+        try {
+          content.overlayer.remove(oldKey)
+        } catch {
+          // Ignore keys not present in this chapter.
+        }
+      }
+    }
+    const nextKeys = new Set<string>()
+    for (const item of annotations) {
+      if (!item.cfi) {
+        continue
+      }
+      try {
+        const resolved = view.resolveNavigation(item.cfi)
+        if (!resolved) {
+          continue
+        }
+        const target = contents.find(
+          (content) => content.index === resolved.index && content.overlayer,
+        )
+        if (!target || !target.overlayer) {
+          continue
+        }
+        const range = resolved.anchor?.(target.doc)
+        if (!range) {
+          continue
+        }
+        const key = `ann-${item.storageId}`
+        target.overlayer.add(key, range, Overlayer.highlight, { color: '#FACC15' })
+        nextKeys.add(key)
+      } catch {
+        // An annotation whose CFI no longer matches skips silently.
+      }
+    }
+    appliedAnnKeysRef.current = nextKeys
+  }, [annotations, loading, relocateNonce])
+
+  const handleJumpAnnotation = useCallback(
+    (parsed: ParsedAnnotation) => {
+      const chunk = annotationToChunk(parsed, document)
+      if (chunk) {
+        onJump(chunk)
+      } else if (parsed.cfi) {
+        void jumpToCfi(parsed.cfi)
+      }
+    },
+    [document, jumpToCfi, onJump],
+  )
+
   const progress = useMemo(() => {
     if (fraction === null) {
       return 'EPUB'
@@ -278,7 +385,21 @@ export function EpubViewer({
             {progress}
           </span>
 
-          <div className="relative">
+          <AnnotationsPopover
+            document={document}
+            annotations={annotations}
+            loading={annotationsLoading}
+            open={annotationsOpen}
+            activeHighlight={highlight}
+            onOpenChange={setAnnotationsOpen}
+            onJumpAnnotation={handleJumpAnnotation}
+            onSaveHighlight={saveFromChunk}
+            onUpdateNote={editNote}
+            onDeleteAnnotation={removeAnnotation}
+            onAddCard={addCard}
+          />
+
+          <div ref={tocRootRef} className="relative">
             <button
               type="button"
               onClick={() => setTocOpen((value) => !value)}

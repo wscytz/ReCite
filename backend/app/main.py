@@ -19,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -255,6 +255,48 @@ async def get_chunk(chunk_id: str) -> dict[str, Any]:
     return {"chunk": chunk}
 
 
+@app.get("/api/search")
+async def search_library_endpoint(
+    q: str = Query(..., min_length=1, max_length=500),
+    doc_ids: list[str] | None = Query(default=None),
+    limit: int = Query(default=12, ge=1, le=20),
+) -> dict[str, Any]:
+    """Instant full-text/hybrid search across ready documents without calling a chat model."""
+
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="搜索词不能为空。")
+
+    requested: list[str] = []
+    if doc_ids:
+        for entry in doc_ids:
+            for item in entry.split(","):
+                cleaned = item.strip()
+                if cleaned and cleaned not in requested:
+                    requested.append(cleaned)
+
+    ready_ids: list[str] = []
+    if requested:
+        for doc_id in requested:
+            try:
+                meta = store.load_document(doc_id)
+            except store.DocumentNotFound as exc:
+                raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
+            if meta["status"] == "ready":
+                ready_ids.append(doc_id)
+    else:
+        ready_ids = [doc["id"] for doc in store.list_documents(ready_only=True)]
+
+    if not ready_ids:
+        return {"query": query, "results": []}
+
+    try:
+        results = await retrieve_top_chunks(ready_ids, query, top_k=limit, require_match=True)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
+    return {"query": query, "results": results}
+
+
 @app.delete("/api/documents/{doc_id}")
 async def delete_document(doc_id: str) -> Response:
     try:
@@ -485,6 +527,30 @@ async def create_annotation(doc_id: str, request: Request) -> dict[str, Any]:
 
     store.save_annotation(doc_id, annotation, annotation_id=annotation_id, created_at=created)
     return {"annotation": annotation, "id": annotation_id}
+
+
+@app.patch("/api/documents/{doc_id}/annotations/{annotation_id}")
+async def update_annotation(doc_id: str, annotation_id: str, request: Request) -> dict[str, Any]:
+    try:
+        existing = store.load_annotation(doc_id, annotation_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+    if existing is None:
+        raise HTTPException(status_code=404, detail="标注不存在。")
+
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="标注更新必须是 JSON。") from exc
+
+    now = db.utcnow()
+    try:
+        updated = annotations.update_annotation(existing, payload, now=now)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    store.update_annotation(doc_id, annotation_id, updated, updated_at=now)
+    return {"annotation": updated, "id": annotation_id}
 
 
 @app.delete("/api/documents/{doc_id}/annotations/{annotation_id}", status_code=204)
