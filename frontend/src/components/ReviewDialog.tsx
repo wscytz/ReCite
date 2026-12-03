@@ -4,8 +4,11 @@ import {
   Check,
   Download,
   ExternalLink,
+  Loader2,
   Package,
   RotateCcw,
+  RotateCw,
+  Send,
   X,
 } from 'lucide-react'
 import {
@@ -13,17 +16,26 @@ import {
   deleteCard,
   deleteDeck,
   fetchChunk,
+  fetchIntegrationsStatus,
   fetchReviewQueue,
   fetchReviewStats,
   fetchReviewSummary,
   listCards,
+  pushCardsToAnki,
   rateCard,
   undoCardRating,
   updateCard,
   updateDeck,
 } from '../lib/api'
 import type { ChartSpec } from '../lib/declarative'
-import type { Chunk, ReviewCard, ReviewStats, ReviewSummary } from '../types'
+import type {
+  AnkiBridgeStatus,
+  AnkiPushResult,
+  Chunk,
+  ReviewCard,
+  ReviewStats,
+  ReviewSummary,
+} from '../types'
 
 const ChartBlock = lazy(() =>
   import('./ChartBlock').then((module) => ({ default: module.ChartBlock })),
@@ -156,6 +168,54 @@ export function ReviewDialog({
   const [lastReviewed, setLastReviewed] = useState<ReviewCard | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ankiStatus, setAnkiStatus] = useState<AnkiBridgeStatus | null>(null)
+  const [ankiLoading, setAnkiLoading] = useState(false)
+  const [ankiDeckName, setAnkiDeckName] = useState('Just a Simple Reader')
+  const [ankiPushing, setAnkiPushing] = useState(false)
+  const [ankiResult, setAnkiResult] = useState<AnkiPushResult | null>(null)
+  const [ankiError, setAnkiError] = useState<string | null>(null)
+
+  const probeAnki = async () => {
+    setAnkiLoading(true)
+    setAnkiError(null)
+    try {
+      const integrations = await fetchIntegrationsStatus()
+      setAnkiStatus(integrations.anki)
+      setAnkiDeckName((current) => current || integrations.anki.default_deck)
+    } catch {
+      setAnkiStatus(null)
+    } finally {
+      setAnkiLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!open || tab !== 'stats') {
+      return
+    }
+    setAnkiResult(null)
+    void probeAnki()
+  }, [open, tab])
+
+  const handleAnkiPush = async () => {
+    if (ankiPushing) {
+      return
+    }
+    setAnkiPushing(true)
+    setAnkiError(null)
+    setAnkiResult(null)
+    try {
+      const result = await pushCardsToAnki({
+        deck_name: ankiDeckName.trim() || undefined,
+        status: 'active',
+      })
+      setAnkiResult(result)
+    } catch (caught) {
+      setAnkiError(caught instanceof Error ? caught.message : '推送到 AnkiConnect 失败。')
+    } finally {
+      setAnkiPushing(false)
+    }
+  }
 
   const refresh = async (preferredDeckId?: string) => {
     const nextSummary = await fetchReviewSummary()
@@ -713,6 +773,90 @@ export function ReviewDialog({
               <p className="text-[10px] leading-4 text-[#7C7C77]">
                 备份包含 app.db 与原始资料；检索索引会在下次启动时重建。APKG 只含已启用卡片的文本，调度状态留在本应用。请妥善保管，不要上传到公开位置。
               </p>
+
+              <div className="rounded-lg border border-line bg-[#FCFCFA] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11.5px] font-medium text-ink">
+                      AnkiConnect 手动推送（可选）
+                    </span>
+                    {ankiStatus ? (
+                      <span
+                        className={`rounded-full px-2 py-px font-mono text-[9.5px] ${
+                          ankiStatus.available
+                            ? 'bg-[#DCFCE7] text-[#166534]'
+                            : 'bg-[#EFEFEA] text-[#6F6F6A]'
+                        }`}
+                      >
+                        {ankiStatus.available
+                          ? `已连接 v${ankiStatus.version ?? 6}`
+                          : '未连接 8765'}
+                      </span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={ankiLoading}
+                    onClick={() => void probeAnki()}
+                    className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted hover:bg-[#EFEFEA] hover:text-ink disabled:opacity-40"
+                  >
+                    <RotateCw size={11} className={ankiLoading ? 'animate-spin' : ''} aria-hidden="true" />
+                    检测
+                  </button>
+                </div>
+
+                {ankiStatus?.available ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <label htmlFor="anki-deck-input" className="text-[11px] text-muted">
+                      目标牌组
+                    </label>
+                    <input
+                      id="anki-deck-input"
+                      list="anki-decks-list"
+                      value={ankiDeckName}
+                      onChange={(event) => setAnkiDeckName(event.target.value)}
+                      placeholder={ankiStatus.default_deck}
+                      className="h-7 min-w-[170px] flex-1 rounded-md border border-line bg-white px-2 text-[11.5px] text-ink focus:border-accent/55 focus:outline-none"
+                    />
+                    <datalist id="anki-decks-list">
+                      {ankiStatus.decks.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                    <button
+                      type="button"
+                      disabled={ankiPushing || (summary?.active_cards ?? 0) === 0}
+                      onClick={() => void handleAnkiPush()}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-[11px] text-white transition-colors hover:bg-[#2F2F2C] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {ankiPushing ? (
+                        <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Send size={11} aria-hidden="true" />
+                      )}
+                      手动推送已启用卡片 ({summary?.active_cards ?? 0})
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-[11px] leading-5 text-muted">
+                    {ankiStatus?.reason ||
+                      '未检测到本机 AnkiConnect（127.0.0.1:8765）；可先使用上方的 .apkg 导出。'}
+                  </p>
+                )}
+
+                {ankiError ? (
+                  <p className="mt-2 text-[11px] text-[#983434]">{ankiError}</p>
+                ) : null}
+
+                {ankiResult ? (
+                  <p className="mt-2 text-[11px] text-[#2F6B43]">
+                    已推送到《{ankiResult.deck}》：新增 {ankiResult.created} 张，更新{' '}
+                    {ankiResult.updated} 张
+                    {ankiResult.failed > 0 ? `，失败 ${ankiResult.failed} 张` : ''}（本地 FSRS
+                    记录不变）。
+                  </p>
+                ) : null}
+              </div>
             </div>
           ) : currentCard ? (
             <div className="mx-auto flex max-w-xl flex-col items-stretch gap-4 py-2">

@@ -22,6 +22,7 @@ interface EpubViewerProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onRequestZotero?: () => void
   onJump: (chunk: Chunk) => void
   onNotice: (message: string) => void
   onDeleteDocument: (docId: string) => void
@@ -58,6 +59,7 @@ export function EpubViewer({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onRequestZotero,
   onJump,
   onNotice,
   onDeleteDocument,
@@ -421,6 +423,7 @@ export function EpubViewer({
             onSelectDocument={onSelectDocument}
             onToggleDocument={onToggleDocument}
             onRequestAdd={onRequestAdd}
+            onRequestZotero={onRequestZotero}
             onDeleteDocument={onDeleteDocument}
             onReparseDocument={onReparseDocument}
           />

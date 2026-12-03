@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { repairDiagram, searchLibrary, updateAnnotation } from './api'
+import {
+  importZoteroItem,
+  pushCardsToAnki,
+  repairDiagram,
+  searchLibrary,
+  updateAnnotation,
+} from './api'
 
 const settings = {
   baseUrl: '',
@@ -104,6 +110,32 @@ describe('searchLibrary and updateAnnotation', () => {
     const [calledUrl, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(calledUrl).toBe('/api/documents/docA/annotations/a1')
     expect(init.method).toBe('PATCH')
+  })
+
+  it('posts Zotero attachment import and AnkiConnect manual push payloads', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/zotero/import')) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ document: { id: 'doc1', name: 'paper.pdf' }, already_imported: false }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ deck: 'Default', created: 2, updated: 1, skipped: 0, failed: 0, errors: [] }),
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch)
+
+    const imported = await importZoteroItem('AB12CD34', 'reference')
+    expect(imported.already_imported).toBe(false)
+    expect(imported.document.id).toBe('doc1')
+
+    const pushed = await pushCardsToAnki({ deck_name: 'Default', status: 'active' })
+    expect(pushed.created).toBe(2)
+    expect(pushed.updated).toBe(1)
   })
 })
 

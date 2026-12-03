@@ -19,6 +19,13 @@ export interface Chunk {
 
 export type CitationMap = Record<string, Chunk>
 
+export interface ExternalSource {
+  provider: 'zotero'
+  attachment_key: string
+  parent_key?: string | null
+  link_mode?: string
+}
+
 export interface DocumentMeta {
   id: string
   name: string
@@ -36,6 +43,52 @@ export interface DocumentMeta {
   context_model?: string | null
   context_error?: string | null
   context_updated_at?: string | null
+  external_source?: ExternalSource | null
+}
+
+export interface ZoteroBridgeStatus {
+  available: boolean
+  api_base: string
+  data_dir: string | null
+  linked_base_dir: string | null
+  reason: string | null
+}
+
+export interface AnkiBridgeStatus {
+  available: boolean
+  url: string
+  version: number | null
+  decks: string[]
+  default_deck: string
+  reason: string | null
+}
+
+export interface IntegrationsStatus {
+  zotero: ZoteroBridgeStatus
+  anki: AnkiBridgeStatus
+}
+
+export interface ZoteroAttachmentItem {
+  attachment_key: string
+  parent_key: string | null
+  title: string
+  filename: string
+  link_mode: 'imported_file' | 'linked_file' | string
+  format: DocumentFormat
+  content_type: string
+  resolvable: boolean
+  error: string | null
+  zotero_url: string | null
+  already_imported_doc_id: string | null
+}
+
+export interface AnkiPushResult {
+  deck: string
+  created: number
+  updated: number
+  skipped: number
+  failed: number
+  errors: string[]
 }
 
 export interface TocEntry {

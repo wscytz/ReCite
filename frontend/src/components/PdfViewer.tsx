@@ -10,6 +10,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import {
   AlertCircle,
   Crop,
+  ExternalLink,
   Highlighter,
   List,
   Loader2,
@@ -28,6 +29,7 @@ import {
 import type { ParsedAnnotation } from '../lib/annotations'
 import { extractPdfRegionText, loadPdfOutline } from '../lib/pdfRegion'
 import type { PdfOutlineEntry } from '../lib/pdfRegion'
+import { zoteroUrlForDocument } from '../lib/integrations'
 import { cropPdfCanvas, extractPageText } from '../lib/snip'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
 import { AnnotationsPopover } from './AnnotationsPopover'
@@ -64,6 +66,7 @@ interface PdfViewerProps {
   onSelectDocument: (docId: string) => void
   onToggleDocument: (docId: string) => void
   onRequestAdd: (kind: MaterialKind) => void
+  onRequestZotero?: () => void
   onJump: (chunk: Chunk) => void
   onSnip: (attachment: SnipAttachment) => void
   onNotice: (message: string) => void
@@ -102,6 +105,7 @@ export function PdfViewer({
   onSelectDocument,
   onToggleDocument,
   onRequestAdd,
+  onRequestZotero,
   onJump,
   onSnip,
   onNotice,
@@ -733,6 +737,7 @@ export function PdfViewer({
   }
 
   const controlsDisabled = loading || !pdf
+  const zoteroPageUrl = zoteroUrlForDocument(document, currentPage)
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -746,6 +751,7 @@ export function PdfViewer({
             onSelectDocument={onSelectDocument}
             onToggleDocument={onToggleDocument}
             onRequestAdd={onRequestAdd}
+            onRequestZotero={onRequestZotero}
             onDeleteDocument={onDeleteDocument}
             onReparseDocument={onReparseDocument}
           />
@@ -944,6 +950,18 @@ export function PdfViewer({
               S
             </kbd>
           </button>
+
+          {zoteroPageUrl ? (
+            <a
+              href={zoteroPageUrl}
+              title={`在 Zotero 中打开第 ${currentPage} 页`}
+              aria-label={`在 Zotero 中打开第 ${currentPage} 页`}
+              className="flex h-7 items-center gap-1 rounded-md border border-line bg-white px-2 text-[10px] text-[#4A4A4A] transition-colors hover:border-[#CFCFCB] hover:bg-[#F9F9F7] hover:text-ink"
+            >
+              <ExternalLink size={11} strokeWidth={1.9} aria-hidden="true" />
+              <span>Zotero</span>
+            </a>
+          ) : null}
         </div>
       </div>
 

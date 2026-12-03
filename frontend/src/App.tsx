@@ -34,6 +34,7 @@ import { SearchDialog } from './components/SearchDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
 import { ReviewDialog } from './components/ReviewDialog'
+import { ZoteroDialog } from './components/ZoteroDialog'
 import { buildBoardSeed } from './lib/board'
 import type {
   ApiSettings,
@@ -69,6 +70,7 @@ export default function App() {
   const [boardSeed, setBoardSeed] = useState<BoardSeed | null>(null)
   const [podcastOpen, setPodcastOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [zoteroOpen, setZoteroOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -257,6 +259,28 @@ export default function App() {
     saveLastDocumentId(docId)
     setHighlight(null)
   }, [])
+
+  const handleZoteroImported = useCallback(
+    (meta: DocumentMeta, alreadyImported: boolean) => {
+      setDocuments((current) => [
+        meta,
+        ...current.filter((document) => document.id !== meta.id),
+      ])
+      setSelectedDocumentIds((current) => {
+        const next = new Set(current)
+        next.add(meta.id)
+        return next
+      })
+      setActiveDocumentId(meta.id)
+      setHighlight(null)
+      saveLastDocumentId(meta.id)
+      if (alreadyImported) {
+        setNotice(`《${meta.name}》已在资料库中，已为你切换打开。`)
+      }
+      setZoteroOpen(false)
+    },
+    [],
+  )
 
   const handleToggleDocument = useCallback((docId: string) => {
     setSelectedDocumentIds((current) => {
@@ -454,6 +478,7 @@ export default function App() {
                   onSelectDocument={handleSelectDocument}
                   onToggleDocument={handleToggleDocument}
                   onRequestAdd={openFilePicker}
+                  onRequestZotero={() => setZoteroOpen(true)}
                   onJump={handleJump}
                   onNotice={setNotice}
                   onDeleteDocument={handleDeleteDocument}
@@ -470,6 +495,7 @@ export default function App() {
                 onSelectDocument={handleSelectDocument}
                 onToggleDocument={handleToggleDocument}
                 onRequestAdd={openFilePicker}
+                onRequestZotero={() => setZoteroOpen(true)}
                 onJump={handleJump}
                 onSnip={handleSnip}
                 onNotice={setNotice}
@@ -499,6 +525,7 @@ export default function App() {
           onDropFile={(file, kind) => {
             void handleFile(file, kind)
           }}
+          onRequestZotero={() => setZoteroOpen(true)}
         />
       )}
 
@@ -557,6 +584,13 @@ export default function App() {
         selectedDocumentIds={selectedDocumentIds}
         onClose={() => setSearchOpen(false)}
         onJump={handleJump}
+      />
+
+      <ZoteroDialog
+        open={zoteroOpen}
+        onClose={() => setZoteroOpen(false)}
+        onImported={handleZoteroImported}
+        onOpenDocument={handleSelectDocument}
       />
     </div>
   )

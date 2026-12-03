@@ -39,6 +39,13 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "OPENAI_BASE_URL",
         "OPENAI_MODEL",
         "OPENAI_VISION_MODEL",
+        "ZOTERO_API_BASE",
+        "ZOTERO_DATA_DIR",
+        "ZOTERO_LINKED_ATTACHMENT_BASE_DIR",
+        "ZOTERO_ALLOWED_ROOTS",
+        "ANKI_CONNECT_URL",
+        "ANKI_CONNECT_KEY",
+        "ANKI_DEFAULT_DECK",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()
