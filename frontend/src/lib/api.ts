@@ -300,6 +300,26 @@ export async function createAnnotation(
   return body.annotation
 }
 
+export async function updateAnnotation(
+  docId: string,
+  annotationId: string,
+  payload: { body?: string; motivation?: string },
+): Promise<Annotation> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations/${encodeURIComponent(annotationId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as { annotation: Annotation }
+  return body.annotation
+}
+
 export async function deleteAnnotation(docId: string, annotationId: string): Promise<void> {
   const response = await fetch(
     `${API_BASE}/api/documents/${encodeURIComponent(docId)}/annotations/${encodeURIComponent(annotationId)}`,
@@ -308,6 +328,26 @@ export async function deleteAnnotation(docId: string, annotationId: string): Pro
   if (!response.ok) {
     throw new ApiError(await extractError(response), response.status)
   }
+}
+
+export async function searchLibrary(
+  query: string,
+  options: { docIds?: string[]; limit?: number; signal?: AbortSignal } = {},
+): Promise<{ query: string; results: Chunk[] }> {
+  const params = new URLSearchParams({ q: query })
+  if (options.limit) {
+    params.set('limit', String(options.limit))
+  }
+  for (const docId of options.docIds ?? []) {
+    params.append('doc_ids', docId)
+  }
+  const response = await fetch(`${API_BASE}/api/search?${params.toString()}`, {
+    signal: options.signal,
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as { query: string; results: Chunk[] }
 }
 
 export interface ChatStreamParams {

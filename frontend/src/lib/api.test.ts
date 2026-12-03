@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { repairDiagram } from './api'
+import { repairDiagram, searchLibrary, updateAnnotation } from './api'
 
 const settings = {
   baseUrl: '',
@@ -64,3 +64,46 @@ describe('repairDiagram', () => {
     })
   })
 })
+
+describe('searchLibrary and updateAnnotation', () => {
+  it('encodes search query and scoped doc_ids', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ query: '候鸟', results: [] }),
+    }))
+    vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch)
+
+    const result = await searchLibrary('候鸟', { docIds: ['docA', 'docB'], limit: 10 })
+    expect(result).toEqual({ query: '候鸟', results: [] })
+    const calledUrl = String((fetchMock.mock.calls[0] as unknown[])[0])
+    expect(calledUrl).toContain('/api/search?')
+    expect(calledUrl).toContain('q=%E5%80%99%E9%B8%9F')
+    expect(calledUrl).toContain('doc_ids=docA')
+    expect(calledUrl).toContain('doc_ids=docB')
+    expect(calledUrl).toContain('limit=10')
+  })
+
+  it('sends PATCH for annotation body updates', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        annotation: {
+          id: 'urn:justasimple-reader:annotation:a1',
+          motivation: 'commenting',
+          target: { selector: [] },
+          body: [{ type: 'TextualBody', purpose: 'commenting', value: '已更新' }],
+        },
+      }),
+    }))
+    vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch)
+
+    const updated = await updateAnnotation('docA', 'a1', { body: '已更新' })
+    expect(updated.body?.[0]?.value).toBe('已更新')
+    const [calledUrl, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(calledUrl).toBe('/api/documents/docA/annotations/a1')
+    expect(init.method).toBe('PATCH')
+  })
+})
+

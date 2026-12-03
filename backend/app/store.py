@@ -684,6 +684,33 @@ def save_annotation(doc_id: str, annotation: dict[str, Any], *, annotation_id: s
         )
 
 
+def load_annotation(doc_id: str, annotation_id: str) -> dict[str, Any] | None:
+    load_document(doc_id)
+    with db.connect() as connection:
+        row = connection.execute(
+            "SELECT annotation_json FROM annotations WHERE doc_id = ? AND id = ?",
+            (doc_id, annotation_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return json.loads(row["annotation_json"])
+
+
+def update_annotation(
+    doc_id: str,
+    annotation_id: str,
+    annotation: dict[str, Any],
+    *,
+    updated_at: str,
+) -> bool:
+    with db.transaction() as connection:
+        cursor = connection.execute(
+            "UPDATE annotations SET updated_at = ?, annotation_json = ? WHERE doc_id = ? AND id = ?",
+            (updated_at, json.dumps(annotation, ensure_ascii=False), doc_id, annotation_id),
+        )
+    return cursor.rowcount > 0
+
+
 def delete_annotation(doc_id: str, annotation_id: str) -> bool:
     with db.transaction() as connection:
         cursor = connection.execute(

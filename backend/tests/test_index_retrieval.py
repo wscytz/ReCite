@@ -198,3 +198,11 @@ def test_retrieval_cache_invalidates_on_new_chunks() -> None:
     store.refresh_counts(DOC_A)
     hits = retrieval.retrieve_top_chunks_bm25([DOC_A], "梯度")
     assert hits[0]["text"] == "梯度 全新内容"
+
+
+def test_bm25_require_match_handles_empty_misses_and_single_chunk() -> None:
+    seed(DOC_A, [(1, "欧姆定律定义：电压与电流成正比。")], index_rows=False)
+    assert retrieval.retrieve_top_chunks_bm25([DOC_A], "欧姆定律", require_match=True)
+    assert retrieval.retrieve_top_chunks_bm25([DOC_A], "完全不存在的词xyz", require_match=True) == []
+    assert retrieval.retrieve_top_chunks_bm25([DOC_A], "   ", require_match=True) == []
+

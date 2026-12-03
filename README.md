@@ -46,7 +46,8 @@
   - 流式 Markdown 中的 `[c1]` 解析为可悬停预览、可键盘聚焦的角标；
   - 点击后 PDF 滚动到对应页并按归一化 bbox 高亮 1.8 秒后保留淡色；EPUB 用 CFI 定位并高亮对应文本；
   - 引用属于另一份资料时，左侧自动切换资料并定位，聊天记录保留。
-- PDF 支持缩放与适合宽度；视口外的页面会卸载画布并主动释放位图。
+- PDF 支持缩放、适合宽度、页码直达输入与内嵌目录（Outline）跳转；视口外的页面会卸载画布并主动释放位图。
+- 顶部「搜索」（快捷键 `/` 或 `⌘K` / `Ctrl+K`）直接走本地全文/混合索引即时搜索勾选资料或全库，不调用对话模型，点击命中片段直接跨资料跳转并高亮原文。
 - API 配置保存在浏览器 `localStorage`，不重启后端即可切换服务。
 
 ### 框选提问（Snip-to-Ask，PDF）
@@ -120,10 +121,11 @@
 - 统计图从 `echarts/core` 按需注册 bar/line/pie，独立懒加载 chunk，不进入主包；对比表与测验卡是普通 React 组件。
 - 测验卡支持选择、检查答案、显示解析与再试一次；「加入复习」会创建一张待审卡片（来源取当前回答的第一条引用），审核启用后才进入 FSRS 队列。
 
-### 标注数据
+### 持久标注与笔记
 
-- `GET/POST/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写；校验动机、页码、CFI 与 SVG 结构。
-- 标注按资料持久化在 SQLite，SVG 选择器只接受规范化的 `<svg>` + `<rect>` 形式。
+- `GET/POST/PATCH/DELETE /api/documents/{id}/annotations` 提供 W3C Web Annotation 格式的标注读写与备注更新；校验动机、页码、CFI 与规范化 `<svg>` + `<rect>` 结构。
+- PDF 阅读器按 `H` 或点「高亮」可拖拽框选原文，自动提取区域文字与行级矩形并保存为持久高亮（纯扫描图无文字层时可手填摘录），高亮持久叠加在页面上，点击可查看/编辑备注、一键加入待审复习卡片或删除。
+- PDF 与 EPUB 均提供工具栏「标注」列表，支持筛选、点击跳回原文（复用引用高亮/CFI 链路），以及将当前高亮的 AI 引用一键收藏为持久标注。
 
 ### MCP Server（给外部 Agent）
 
@@ -374,6 +376,7 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/documents/{doc_id}` | 元数据 + EPUB 目录（`toc`） |
 | `GET /api/documents/{doc_id}/file` | 原始文件 |
 | `GET /api/chunks/{chunk_id}` | 单个文本片段（含 bboxes 与 W3C selectors） |
+| `GET /api/search` | 本地即时全文/混合检索（`q`、`doc_ids`、`limit`），不调用对话模型 |
 | `POST /api/documents/{doc_id}/reparse` | 重新排队解析（202） |
 | `POST /api/documents/{doc_id}/contextualize` | 为单份资料排队生成检索上下文（202；未配置时 409） |
 | `POST /api/contextual/run` | 为所有缺少上下文的资料排队（202；未配置时 409） |
@@ -391,6 +394,7 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `DELETE /api/podcasts/{id}` | 删除播客与音频文件 |
 | `DELETE /api/documents/{doc_id}` | 删除资料及其原始文件（204） |
 | `GET/POST /api/documents/{doc_id}/annotations` | W3C 标注列表 / 新建 |
+| `PATCH /api/documents/{doc_id}/annotations/{id}` | 更新标注备注与类型（保留原定位） |
 | `DELETE /api/documents/{doc_id}/annotations/{id}` | 删除标注 |
 | `POST /api/chat` | 跨勾选资料检索 + 可选视觉输入 + 流式回答；`mode=quick|socratic` |
 | `POST /api/diagrams/repair` | 图表语法的一次修复尝试（轻量模型） |
@@ -456,7 +460,7 @@ data: {"type":"done"}
 
 - 公式默认不转 LaTeX：Docling 的公式模型额外约 600 MB，实测从 0.48 秒/页降到 5.8 秒/页。公式区域仍有坐标；用框选提问阅读公式。需要 LaTeX 时设 `DOCLING_FORMULA=true`。
 - EPUB 的 CFI 由独立校验器与浏览器实测覆盖，但极端排版（固定版式、脚注弹层）尚未逐本验证；引文选择器用于兜底重定位。
-- 标注目前是数据与 API 层，界面只展示由引用触发的临时高亮；标注的创建/管理界面在后续版本。
+- 标注目前支持 PDF 框选高亮、PDF/EPUB 收藏 AI 引用、列表管理、备注编辑与转待审复习卡；EPUB 划词直接新建标注与基于 TextQuoteSelector 的跨版本模糊重定位将在后续完善。
 - 深学的判定依赖模型遵守首行控制行协议；模型不输出时后端按「未判定」处理，状态不会前进，用户仍可手动查看解析。
 - 导师会话只保存教学状态（阶段、尝试次数、探测题、文档范围）；对话正文仍随请求携带，不写入数据库。
 - 交互实验沙箱能阻断 fetch / XHR / WebSocket / beacon、远程图片 / 脚本 / 样式与嵌套 frame；但 JavaScript 主动改写 `location.href` 触发的文档导航不受 CSP 控制。沙箱是 opaque origin，读不到主页面 DOM、存储与 API 配置。实验内容由当前模型生成，请只运行你信任的模型输出。

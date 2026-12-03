@@ -30,6 +30,7 @@ const PodcastDialog = lazy(() =>
   import('./components/PodcastDialog').then((module) => ({ default: module.PodcastDialog })),
 )
 import { SettingsDialog } from './components/SettingsDialog'
+import { SearchDialog } from './components/SearchDialog'
 import { TopBar } from './components/TopBar'
 import { UploadScreen } from './components/UploadScreen'
 import { ReviewDialog } from './components/ReviewDialog'
@@ -67,6 +68,7 @@ export default function App() {
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardSeed, setBoardSeed] = useState<BoardSeed | null>(null)
   const [podcastOpen, setPodcastOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -357,9 +359,42 @@ export default function App() {
     setSnip(null)
   }, [])
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setSearchOpen((current) => !current)
+        return
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) {
+        return
+      }
+      if (event.key !== '/') {
+        return
+      }
+      if (window.document.querySelector('[role="dialog"]')) {
+        return
+      }
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return
+      }
+      if (documents.length > 0) {
+        event.preventDefault()
+        setSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [documents.length])
+
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-paper">
       <TopBar
+        onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenReview={() => setReviewOpen(true)}
         onOpenBoard={handleOpenBoard}
@@ -419,6 +454,7 @@ export default function App() {
                   onSelectDocument={handleSelectDocument}
                   onToggleDocument={handleToggleDocument}
                   onRequestAdd={openFilePicker}
+                  onJump={handleJump}
                   onNotice={setNotice}
                   onDeleteDocument={handleDeleteDocument}
                   onReparseDocument={handleReparseDocument}
@@ -434,6 +470,7 @@ export default function App() {
                 onSelectDocument={handleSelectDocument}
                 onToggleDocument={handleToggleDocument}
                 onRequestAdd={openFilePicker}
+                onJump={handleJump}
                 onSnip={handleSnip}
                 onNotice={setNotice}
                 onDeleteDocument={handleDeleteDocument}
@@ -510,6 +547,15 @@ export default function App() {
         open={reviewOpen}
         onClose={() => setReviewOpen(false)}
         onChanged={refreshReviewBadge}
+        onJump={handleJump}
+      />
+
+      <SearchDialog
+        open={searchOpen}
+        documents={documents}
+        activeDocument={activeDocument}
+        selectedDocumentIds={selectedDocumentIds}
+        onClose={() => setSearchOpen(false)}
         onJump={handleJump}
       />
     </div>

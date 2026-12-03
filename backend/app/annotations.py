@@ -199,6 +199,35 @@ def normalize_annotation(
     return annotation
 
 
+def update_annotation(
+    existing: dict[str, Any],
+    payload: Any,
+    *,
+    now: str,
+) -> dict[str, Any]:
+    """Update mutable user fields (body / motivation) without moving target locators."""
+
+    if not isinstance(payload, dict):
+        raise ValueError("标注更新必须是一个 JSON 对象。")
+
+    updated = dict(existing)
+    if "motivation" in payload:
+        motivation = payload.get("motivation") or "highlighting"
+        if motivation not in MOTIVATIONS:
+            raise ValueError("不支持的标注类型。")
+        updated["motivation"] = motivation
+
+    if "body" in payload:
+        body = _normalize_body(payload.get("body"))
+        if body:
+            updated["body"] = body
+        else:
+            updated.pop("body", None)
+
+    updated["modified"] = now
+    return updated
+
+
 def _normalize_body(body: Any) -> list[dict[str, Any]]:
     if body is None or body == "" or body == []:
         return []

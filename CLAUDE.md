@@ -93,6 +93,7 @@ citations → delta* → (error?) → done
 - LanceDB 不可用或查询出错时，回退到内存 jieba + BM25；两条通道返回同一种 Chunk 结构、同样的 Top-6 顺序语义。
 - LanceDB 默认会把读句柄钉在旧版本；任何读取前必须 `checkout_latest()`，否则 Worker 刚写入的内容搜不到。
 - 向量模型不配置就不产生任何向量调用；更换向量模型（维度或名称变化）后旧向量全部作废并重建。
+- `GET /api/search` 直接复用同一条检索通道（LanceDB ICU / 混合 / BM25），只读且不调用对话模型；未配置对话模型时也必须可用。
 
 ### 6. PDF / EPUB 渲染与离线资源
 
@@ -109,6 +110,7 @@ citations → delta* → (error?) → done
 - PDF：`FragmentSelector`（`page=N`，`conformsTo` RFC 3778）+ `SVGSelector`（viewBox `0 0 1000 1000` 的归一化矩形）。
 - EPUB：`FragmentSelector`（`epubcfi(...)`，`conformsTo` EPUB CFI 规范）。
 - **每条定位都必须冗余保存 `TextQuoteSelector`**（`exact` + `prefix` + `suffix`）；CFI 或版面失效时，前端用引文在章节内重新定位高亮。
+- `PATCH /api/documents/{id}/annotations/{annotation_id}` 只更新 `body` 与 `motivation`（保留 `target` 与 `created`）。前端渲染 `SVGSelector` 时必须严格解析归一化 `<rect>` 坐标并用普通 React 元素叠加，**禁止**注入原始 SVG 或使用 `dangerouslySetInnerHTML`；从标注「加入复习」只能创建 `pending` 卡片。
 - 不要给不同格式各建一套互不兼容的标注结构。
 
 ### 8. Snip-to-Ask

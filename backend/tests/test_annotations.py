@@ -125,3 +125,30 @@ def test_selector_helpers_handle_plain_pdf_selectors() -> None:
     assert annotations.page_from_selectors(selectors) == 7
     assert annotations.cfi_from_selectors(selectors) is None
     assert annotations.text_quote_selector("  a\n b  ")["exact"] == "a b"
+
+
+def test_update_annotation_preserves_target_and_validates_body() -> None:
+    original = normalize(pdf_payload())
+    later = "2026-12-03T12:00:00Z"
+    updated = annotations.update_annotation(
+        original,
+        {"body": "更新后的笔记", "motivation": "commenting"},
+        now=later,
+    )
+    assert updated["id"] == original["id"]
+    assert updated["created"] == original["created"]
+    assert updated["modified"] == later
+    assert updated["target"] == original["target"]
+    assert updated["motivation"] == "commenting"
+    assert updated["body"] == [{"type": "TextualBody", "purpose": "commenting", "value": "更新后的笔记"}]
+
+    cleared = annotations.update_annotation(updated, {"body": ""}, now=later)
+    assert "body" not in cleared
+
+    with pytest.raises(ValueError, match="标注类型"):
+        annotations.update_annotation(original, {"motivation": "deleting"}, now=later)
+    with pytest.raises(ValueError, match="备注过长"):
+        annotations.update_annotation(original, {"body": "x" * (annotations.MAX_NOTE_CHARS + 1)}, now=later)
+    with pytest.raises(ValueError, match="JSON"):
+        annotations.update_annotation(original, ["bad"], now=later)
+
