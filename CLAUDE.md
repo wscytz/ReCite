@@ -223,7 +223,7 @@ citations → delta* → (error?) → done
 
 ### 16. Phase 4 外部桥接边界（实施前约定）
 
-- Zotero 只走本机 `127.0.0.1:23119` 的本地 API，不引入远程 API Key。附件必须同时兼容 `imported_file` 与 `linked_file`：**禁止**假定文件在 `storage/<attachmentKey>/`。
+- Zotero 只走本机 `127.0.0.1:23119` 的本地 API，不引入远程 API Key。附件必须同时兼容 `imported_file`、`imported_url`（浏览器保存副本）与 `linked_file`：**禁止**假定文件在 `storage/<attachmentKey>/`。
 - `linked_file` 的路径解析必须读取 Zotero 的链接附件基础目录配置，并处理 `attachments:` 相对前缀；解析后的真实路径必须落在允许的根目录内，越界或缺失时给出可读错误，**禁止**静默复制、移动或改写 Zotero 文件。
 - 跳回 Zotero 一律使用附件自身的 `attachmentKey`：`zotero://open-pdf/library/items/{attachmentKey}?page={n}`；不要用父条目 key。
 - Obsidian 默认不直接改写 vault。第一版只允许「写入用户指定的导出子目录（带 YAML 元数据与原文锚点）」或「通过 Local REST API 只读索引」；修改/删除既有笔记必须由用户显式发起，且先读后写。
