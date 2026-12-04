@@ -321,7 +321,7 @@ def test_switching_off_forgets_the_baseline_but_keeps_documents(
     fake_zotero.add("NEW00001", "Saved afterwards", added=stamp(timedelta(minutes=1)))
     document = run(zotero_sync.check_once())[0]
 
-    state = zotero_sync.disable()
+    state = run(zotero_sync.disable())
     assert state["enabled"] is False and state["known_count"] == 0
     assert state["auto_imported_count"] == 1
     assert store.load_document(document["id"])["status"] in {"queued", "parsing", "ready"}

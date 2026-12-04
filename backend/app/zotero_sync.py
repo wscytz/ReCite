@@ -142,21 +142,12 @@ def status() -> dict[str, Any]:
 # --- the one import path ----------------------------------------------------
 
 
-async def import_attachment(
+async def _import_attachment_unlocked(
     attachment_key: str,
     *,
     kind: str = AUTO_KIND,
     automatic: bool = False,
 ) -> tuple[dict[str, Any], bool]:
-    """Import one Zotero attachment; returns ``(document, already_imported)``.
-
-    The manual endpoint and the automatic check both come through here, so
-    they share the path rules and stay idempotent per attachment key.
-    Raises ``zotero.ZoteroUnavailable`` / ``zotero.ZoteroError`` (both carry a
-    readable reason), ``OSError`` when the copy cannot be stored, and
-    ``ValueError`` for an unsupported material kind.
-    """
-
     key = (attachment_key or "").strip()
     if not zotero.is_valid_item_key(key):
         raise zotero.ZoteroError("无效的 Zotero 附件 key。")
@@ -204,6 +195,23 @@ async def import_attachment(
     return meta, False
 
 
+async def import_attachment(
+    attachment_key: str,
+    *,
+    kind: str = "reference",
+    automatic: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    """Import one Zotero attachment once, serialized with the auto-import lock.
+
+    Raises ``zotero.ZoteroUnavailable`` / ``zotero.ZoteroError`` (both carry a
+    readable reason), ``OSError`` when the copy cannot be stored, and
+    ``ValueError`` for an unsupported material kind.
+    """
+
+    async with _sync_lock():
+        return await _import_attachment_unlocked(attachment_key, kind=kind, automatic=automatic)
+
+
 # --- switch on / off --------------------------------------------------------
 
 
@@ -232,12 +240,13 @@ async def enable() -> dict[str, Any]:
     return status()
 
 
-def disable() -> dict[str, Any]:
+async def disable() -> dict[str, Any]:
     """Switch auto-import off and forget the baseline; documents already imported stay."""
 
-    db.set_setting(_ENABLED, "0")
-    for key in (_ENABLED_AT, _SEEN, _ERRORS, _RETRIES, _LAST_ERROR):
-        db.set_setting(key, None)
+    async with _sync_lock():
+        db.set_setting(_ENABLED, "0")
+        for key in (_ENABLED_AT, _SEEN, _ERRORS, _RETRIES, _LAST_ERROR):
+            db.set_setting(key, None)
     return status()
 
 
@@ -322,7 +331,7 @@ async def _check(now: datetime, *, force_full: bool) -> list[dict[str, Any]]:
         if len(imported) >= MAX_IMPORTS_PER_CHECK:
             continue  # still unseen: the next check picks it up
         try:
-            meta, _already = await import_attachment(key, automatic=True)
+            meta, _already = await _import_attachment_unlocked(key, automatic=True)
         except (zotero.ZoteroError, OSError, ValueError) as exc:
             errors[key] = str(exc) or exc.__class__.__name__
             seen.add(key)

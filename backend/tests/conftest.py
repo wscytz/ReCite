@@ -50,6 +50,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "READER_URL",
         "OBSIDIAN_EXPORT_DIR",
         "READER_SHUTDOWN_TOKEN",
+        "READER_ENV_FILE",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()

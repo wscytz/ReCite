@@ -25,7 +25,7 @@ import threading
 import time
 from typing import Any
 
-from . import handlers, jobs, store
+from . import handlers, index, jobs, store
 from .jobs import Job
 from .paths import BACKEND_DIR, DATA_DIR
 
@@ -165,11 +165,16 @@ def run_child(max_jobs: int | None = None, idle_exit_seconds: float | None = Non
 def repair_state() -> None:
     """Reconcile documents with the queue after a restart or a lost index."""
 
-    jobs.requeue_stale(force=True)
+    _, failed = jobs.requeue_stale_with_failed(force=True)
+    for job in failed:
+        _reflect(job, "failed")
 
+    search_index = index.current()
     for document in store.list_documents():
         doc_id = document["id"]
         if not store.source_path(doc_id, document["format"]).is_file():
+            if document["status"] in {"queued", "parsing"}:
+                store.update_document(doc_id, status="failed", error="找不到原始文件，请删除后重新上传。")
             continue
         pending = jobs.pending_jobs(f"parse:{doc_id}") + jobs.pending_jobs(f"index:{doc_id}")
         if pending:
@@ -181,6 +186,21 @@ def repair_state() -> None:
             document["status"] == "ready" and document["chunk_count"] > 0 and document["index_state"] == "none"
         ):
             handlers.enqueue_index(doc_id)
+        elif document["status"] == "ready" and document["chunk_count"] > 0:
+            try:
+                indexed = search_index.has_document(doc_id)
+            except Exception:
+                indexed = False
+            if not indexed:
+                store.update_document(doc_id, index_state="none")
+                handlers.enqueue_index(doc_id)
+
+
+def _spawn_child(command: list[str]) -> subprocess.Popen[bytes]:
+    kwargs: dict[str, Any] = {"cwd": str(BACKEND_DIR)}
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(command, **kwargs)
 
 
 # --- supervisor -------------------------------------------------------------
@@ -201,7 +221,7 @@ def supervise(stop: _Stop, *, child_command: list[str] | None = None, startup: b
         jobs.touch_worker()
 
         if child is None and jobs.has_queued():
-            child = subprocess.Popen(command, cwd=str(BACKEND_DIR))
+            child = _spawn_child(command)
             child_started = time.monotonic()
             continue
 
@@ -213,7 +233,9 @@ def supervise(stop: _Stop, *, child_command: list[str] | None = None, startup: b
             child = None
             lifetime = time.monotonic() - child_started
             # Nothing is running now, so every “running” job is a dead one.
-            jobs.requeue_stale(force=True)
+            _, failed = jobs.requeue_stale_with_failed(force=True)
+            for job in failed:
+                _reflect(job, "failed")
             if code != 0:
                 fast_failures = fast_failures + 1 if lifetime < FAST_FAILURE_WINDOW_SECONDS else 0
                 if fast_failures >= MAX_FAST_CHILD_FAILURES:

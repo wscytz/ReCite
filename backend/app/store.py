@@ -177,11 +177,13 @@ def create_document(
         else "{}"
     )
 
+    created_dir = False
     try:
         if not destination.exists():
             temporary.mkdir()
             (temporary / SOURCE_FILENAMES[fmt]).write_bytes(source_bytes)
             os.replace(temporary, destination)
+            created_dir = True
         with db.transaction() as connection:
             connection.execute(
                 "INSERT INTO documents (id, name, kind, format, pages, chunk_count, size, created_at,"
@@ -203,7 +205,8 @@ def create_document(
             )
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
-        shutil.rmtree(destination, ignore_errors=True)
+        if created_dir:
+            shutil.rmtree(destination, ignore_errors=True)
         raise
 
     return load_document(doc_id)
@@ -352,13 +355,29 @@ def delete_document(doc_id: str) -> None:
 # --- read ------------------------------------------------------------------
 
 
+def list_documents_in(connection: Any, ready_only: bool = False) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        "SELECT * FROM documents" + (" WHERE status = 'ready'" if ready_only else "") + " ORDER BY created_at DESC, id"
+    ).fetchall()
+    return [_meta_from_row(row) for row in rows]
+
+
+def load_tocs_in(connection: Any) -> dict[str, list[dict[str, Any]]]:
+    rows = connection.execute("SELECT id, toc_json FROM documents").fetchall()
+    result: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        try:
+            toc = json.loads(row["toc_json"])
+        except ValueError:
+            toc = []
+        result[str(row["id"])] = toc if isinstance(toc, list) else []
+    return result
+
+
 def list_documents(ready_only: bool = False) -> list[dict[str, Any]]:
     ensure_data_dirs()
     with db.connect() as connection:
-        rows = connection.execute(
-            "SELECT * FROM documents" + (" WHERE status = 'ready'" if ready_only else "") + " ORDER BY created_at DESC, id"
-        ).fetchall()
-    return [_meta_from_row(row) for row in rows]
+        return list_documents_in(connection, ready_only=ready_only)
 
 
 def load_document(doc_id: str) -> dict[str, Any]:
@@ -638,7 +657,12 @@ def import_legacy_documents() -> int:
             logger.warning("Legacy document %s has no source file; skipping", entry.name)
             continue
 
-        normalized = _normalize_legacy_chunks(chunks)
+        try:
+            normalized = _normalize_legacy_chunks(chunks)
+            pages = int(meta.get("pages") or 0)
+        except (ValueError, TypeError):
+            logger.warning("Skipping malformed legacy document directory %s", entry.name)
+            continue
         try:
             save_document(
                 doc_id=entry.name,
@@ -648,13 +672,16 @@ def import_legacy_documents() -> int:
                     "kind": _normalize_kind(str(meta.get("kind") or DEFAULT_MATERIAL_KIND)),
                     "format": "pdf",
                     "created_at": str(meta.get("created_at") or _public_timestamp()),
-                    "pages": int(meta.get("pages") or 0),
+                    "pages": pages,
                     "parser": "legacy-pymupdf",
                 },
                 chunks=normalized,
                 adopt_existing=True,
             )
         except Exception:
+            if load_document_safe(entry.name) is not None:
+                logger.info("Legacy document %s was already imported by another process", entry.name)
+                continue
             logger.exception("Could not import legacy document %s", entry.name)
             continue
         imported += 1

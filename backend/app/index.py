@@ -152,7 +152,7 @@ class SearchIndex:
         """A new table handle, or None when the index has not been built."""
 
         database = self._connect()
-        if TABLE_NAME in database.table_names():
+        if database.table_exists([TABLE_NAME]):
             return database.open_table(TABLE_NAME)
         if create:
             return database.create_table(TABLE_NAME, schema=_schema(index_dim()))
@@ -161,8 +161,18 @@ class SearchIndex:
     def drop(self) -> None:
         if Path(self.uri).is_dir():
             database = self._connect()
-            if TABLE_NAME in database.table_names():
+            if database.table_exists([TABLE_NAME]):
                 database.drop_table(TABLE_NAME)
+
+    def has_document(self, doc_id: str) -> bool:
+        """Whether the search table currently holds indexed rows for ``doc_id``."""
+
+        if not store.is_valid_doc_id(doc_id):
+            return False
+        table = self.table()
+        if table is None or not self._has_full_text(table):
+            return False
+        return table.count_rows(f"doc_id = '{doc_id}'") > 0
 
     def vector_dim(self) -> int | None:
         table = self.table()

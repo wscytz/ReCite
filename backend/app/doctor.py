@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-from . import ankiconnect, contextual, obsidian, paths, podcast, rerank, zotero, zotero_sync
+from . import ankiconnect, contextual, links, obsidian, paths, podcast, rerank, zotero, zotero_sync
 
 
 def _host(value: str) -> str | None:
@@ -92,11 +92,15 @@ def snapshot() -> dict[str, Any]:
         issues.append("Zotero 本地桥接配置无效：" + str(zot["reason"] or "原因未知"))
     if not anki["configured_valid"]:
         issues.append("AnkiConnect 配置无效：" + str(anki["reason"] or "原因未知"))
+    if obs["configured"] and not obs["available"]:
+        issues.append("Obsidian 隔离导出配置无效：" + str(obs["reason"] or "原因未知"))
+    if os.getenv("READER_URL", "").strip() and links.reader_base_url() is None:
+        issues.append("READER_URL 配置无效：仅允许本机回环地址（127.0.0.1 / localhost / [::1]，不含凭据与查询串）")
 
     if not ffmpeg or not ffprobe:
         warnings.append("缺少 ffmpeg 或 ffprobe：双人播客无法生成音频，其他功能不受影响。")
 
-    env_path = paths.BACKEND_DIR / ".env"
+    env_path = paths.active_env_path()
     return {
         "root": str(paths.PROJECT_DIR),
         "data_dir": str(paths.DATA_DIR),
@@ -255,7 +259,11 @@ def render(info: dict[str, Any]) -> str:
             (
                 f"Obsidian 隔离导出: {obs.get('dir')}"
                 if obs.get("available")
-                else "Obsidian 隔离导出: 未配置（可选）"
+                else (
+                    f"Obsidian 隔离导出: 配置无效（{obs.get('reason') or '原因未知'}）"
+                    if obs.get("configured")
+                    else "Obsidian 隔离导出: 未配置（可选）"
+                )
             ),
             f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'ReCite'}，"
             f"笔记类型: {anki.get('note_type') or 'ReCite'}，仅手动推送）",
