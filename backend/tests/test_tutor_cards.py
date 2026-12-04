@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -165,7 +165,9 @@ def test_undo_without_review_is_rejected() -> None:
 
 
 def test_exam_date_tightens_retention_and_caps_interval() -> None:
-    exam = (date.today() + timedelta(days=10)).isoformat()
+    # The exam date must be derived from the fixed clock: scheduler_for counts
+    # the remaining days from that instant, so date.today() would drift.
+    exam = (NOW.astimezone().date() + timedelta(days=10)).isoformat()
     deck = cards.update_deck(cards.DEFAULT_DECK_ID, exam_date=exam)
     scheduler = cards.scheduler_for(deck, NOW)
     assert scheduler.desired_retention == 0.9
