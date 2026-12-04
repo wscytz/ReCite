@@ -48,6 +48,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "ANKI_DEFAULT_DECK",
         "ANKI_NOTE_TYPE",
         "READER_URL",
+        "OBSIDIAN_EXPORT_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()

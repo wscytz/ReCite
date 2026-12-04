@@ -14,7 +14,6 @@ from __future__ import annotations
 import dataclasses
 import html
 import json
-import re
 import sqlite3
 import zipfile
 import zlib
@@ -26,6 +25,7 @@ from urllib.parse import urlencode
 import genanki
 
 from . import annotations, cards, db, paths, store, zotero
+from .markdown import markdown_text, quote_block
 
 EXPORT_FORMAT = "justasimple-reader-backup"
 EXPORT_VERSION = 1
@@ -276,10 +276,6 @@ MOTIVATION_LABELS = {
     "note-taking": "笔记",
     "bookmarking": "书签",
 }
-# Line starts that would turn a note into a list, heading, quote or fence.
-_MARKDOWN_BLOCK_START = re.compile(r"^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,})")
-
-
 def library_filename() -> str:
     return f"justasimple-reader-library-{_stamp()}.json"
 
@@ -415,24 +411,6 @@ def library_json() -> str:
     return json.dumps(library_export(), ensure_ascii=False, indent=2)
 
 
-def _markdown_text(value: Any) -> str:
-    """User text that has to stay text: no HTML, no accidental block syntax."""
-
-    kept: list[str] = []
-    for line in str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        escaped = line.replace("\\", "\\\\").replace("<", "\\<").replace(">", "\\>")
-        stripped = escaped.lstrip()
-        if _MARKDOWN_BLOCK_START.match(stripped):
-            indent = escaped[: len(escaped) - len(stripped)]
-            escaped = indent + "\\" + stripped
-        kept.append(escaped)
-    return "\n".join(kept)
-
-
-def _quote_block(text: str, indent: str) -> list[str]:
-    return [(f"{indent}> {line}" if line else f"{indent}>") for line in _markdown_text(text).split("\n")]
-
-
 def _local_time(value: Any) -> str:
     raw = str(value or "").strip()
     try:
@@ -497,12 +475,12 @@ def _annotation_block(
 
     lines = [f"- {header}"]
     if quote:
-        lines += _quote_block(quote, "  ")
+        lines += quote_block(quote, indent="  ")
         lines.append("")
 
     blocks: list[list[str]] = []
     for note in notes:
-        note_lines = _markdown_text(note).split("\n")
+        note_lines = markdown_text(note).split("\n")
         blocks.append(["  备注：" + note_lines[0]] + ["  " + line for line in note_lines[1:]])
     if tags:
         blocks.append(["  标签：" + " ".join(tag if tag.startswith("#") else f"#{tag}" for tag in tags)])
@@ -544,7 +522,7 @@ def annotations_markdown(reader_base: str = "") -> str:
     )
     for document in ordered:
         items = grouped[document["id"]]
-        lines += [f"## {_markdown_text(document['name'])}", "", f"共 {len(items)} 条", ""]
+        lines += [f"## {markdown_text(document['name'])}", "", f"共 {len(items)} 条", ""]
         for annotation in items:
             lines += _annotation_block(annotation, document, reader_base)
 

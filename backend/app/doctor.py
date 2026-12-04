@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-from . import ankiconnect, contextual, paths, podcast, rerank, zotero, zotero_sync
+from . import ankiconnect, contextual, obsidian, paths, podcast, rerank, zotero, zotero_sync
 
 
 def _host(value: str) -> str | None:
@@ -87,6 +87,7 @@ def snapshot() -> dict[str, Any]:
         if paths.DB_PATH.is_file()
         else {"enabled": False, "known_count": 0, "auto_imported_count": 0, "errors": [], "last_error": None}
     )
+    obs = obsidian.describe()
     if not zot["configured_valid"]:
         issues.append("Zotero 本地桥接配置无效：" + str(zot["reason"] or "原因未知"))
     if not anki["configured_valid"]:
@@ -140,6 +141,7 @@ def snapshot() -> dict[str, Any]:
                 "error_count": len(auto["errors"]),
                 "last_error": auto["last_error"],
             },
+            "obsidian": obs,
             "anki": anki,
         },
         "enabled": enabled,
@@ -233,6 +235,7 @@ def render(info: dict[str, Any]) -> str:
     integrations = info.get("integrations") or {}
     zot = integrations.get("zotero") or {}
     auto = integrations.get("zotero_auto_import") or {}
+    obs = integrations.get("obsidian") or {}
     anki = integrations.get("anki") or {}
     if auto.get("enabled"):
         auto_line = (
@@ -249,6 +252,11 @@ def render(info: dict[str, Any]) -> str:
             f"Zotero 本地 API: {zot.get('api_base') or '未配置'}"
             + (f"（链接附件根目录: {zot['linked_base_dir']}）" if zot.get("linked_base_dir") else "（未设链接附件根目录，仅支持 storage 内附件）"),
             auto_line,
+            (
+                f"Obsidian 隔离导出: {obs.get('dir')}"
+                if obs.get("available")
+                else "Obsidian 隔离导出: 未配置（可选）"
+            ),
             f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，"
             f"笔记类型: {anki.get('note_type') or 'Just a Simple Reader'}，仅手动推送）",
             "",

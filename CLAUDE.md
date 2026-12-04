@@ -232,7 +232,10 @@ citations → delta* → (error?) → done
 - Zotero 只走本机 `127.0.0.1:23119` 的本地 API，不引入远程 API Key。附件必须同时兼容 `imported_file`、`imported_url`（浏览器保存副本）与 `linked_file`：**禁止**假定文件在 `storage/<attachmentKey>/`。
 - `linked_file` 的路径解析必须读取 Zotero 的链接附件基础目录配置，并处理 `attachments:` 相对前缀；解析后的真实路径必须落在允许的根目录内，越界或缺失时给出可读错误，**禁止**静默复制、移动或改写 Zotero 文件。
 - 跳回 Zotero 一律使用附件自身的 `attachmentKey`：`zotero://open-pdf/library/items/{attachmentKey}?page={n}`；不要用父条目 key。
-- Obsidian 默认不直接改写 vault。第一版只允许「写入用户指定的导出子目录（带 YAML 元数据与原文锚点）」或「通过 Local REST API 只读索引」；修改/删除既有笔记必须由用户显式发起，且先读后写。
+- Obsidian 只做隔离导出：唯一可写目录是 `OBSIDIAN_EXPORT_DIR`（必须是已存在的绝对路径；未配置即禁用，接口返回可读原因，按钮隐藏），**禁止**扫描、索引、读取或修改该目录之外的任何 Vault 文件；完整 Vault 桥接需另行授权。
+- 每份资料只写 `jsr-<doc_id>.md`（doc id 必须通过 `store.is_valid_doc_id`）；内容每次从 SQLite 重建，重复导出按 ID 覆盖同一文件，不产生第二个文件。临时文件写在同一目录并原子替换，失败必须清理。
+- 覆盖前必须拒绝符号链接；已存在的目标文件必须带 `jsr_generated: true` 标记，否则保留原文件并返回可读冲突，**禁止**覆盖手写笔记。
+- 导出的 Markdown 必须带 YAML Frontmatter（至少 `jsr_doc_id`、`jsr_reader_url`、`jsr_generated`）与回跳链接；用户文字一律走 `app/markdown.py` 的转义，不得让备注变成 HTML 或 Markdown 结构。修改或删除既有笔记仍禁止。
 - Anki 先复用现有 APKG 导出验证复习手感；只有出现高频双向同步需求后才接 AnkiConnect（`8765`），且只执行用户明确触发的操作，不做后台自动同步。
 - 所有桥接都是加法：Zotero / Obsidian / Anki 未启动或未配置时，阅读、检索、复习、白板与播客必须照常可用。
 - Zotero「新存文献自动导入」默认关闭，只能由用户在对话框里显式打开；开关、基线与失败记录存 SQLite `settings`（`zotero.auto_import.*`）。开启时先把当前库的附件 key 记为基线，之后**只导入基线之外、且添加或修改时间不早于开启时刻**的附件；在阅读器里删除自动导入的资料后不得重新导入。手动导入与自动导入共用 `zotero_sync.import_attachment` 一条路径与一把锁，按 `attachmentKey` 幂等。

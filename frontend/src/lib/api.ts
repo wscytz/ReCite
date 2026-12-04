@@ -27,6 +27,7 @@ import type {
   TutorState,
   ZoteroAttachmentItem,
   ZoteroAutoImportStatus,
+  ObsidianExportStatus,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -154,6 +155,37 @@ export async function fetchIntegrationsStatus(): Promise<IntegrationsStatus> {
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as IntegrationsStatus
+}
+
+export async function fetchObsidianStatus(): Promise<ObsidianExportStatus> {
+  const response = await fetch(`${API_BASE}/api/integrations/obsidian`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ObsidianExportStatus
+}
+
+export async function exportDocumentToObsidian(docId: string): Promise<{
+  filename: string
+  directory: string
+  annotations: number
+  cards: number
+  reader_url: string | null
+}> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/export/obsidian`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as {
+    filename: string
+    directory: string
+    annotations: number
+    cards: number
+    reader_url: string | null
+  }
 }
 
 export async function listZoteroItems(
