@@ -27,10 +27,10 @@ import genanki
 from . import annotations, cards, db, paths, store, zotero
 from .markdown import markdown_text, quote_block
 
-EXPORT_FORMAT = "justasimple-reader-backup"
+EXPORT_FORMAT = "recite-backup"
 EXPORT_VERSION = 1
 ANKI_MODEL_ID = 1_759_328_101
-ANKI_MODEL_NAME = "Just a Simple Reader"
+ANKI_MODEL_NAME = "ReCite"
 ANKI_MODEL_CSS = """
 .card {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -53,7 +53,7 @@ CARD_STATUS_LABELS = {
     "suspended": "已暂停",
 }
 
-RESTORE_NOTE = """Just a Simple Reader — 本地备份
+RESTORE_NOTE = """ReCite — 本地备份
 
 1. 停止正在运行的服务。
 2. 把本压缩包中的 app.db 与 docs/ 解压到 backend/data/，覆盖同名内容。
@@ -69,15 +69,15 @@ def _stamp() -> str:
 
 
 def backup_filename() -> str:
-    return f"justasimple-reader-backup-{_stamp()}.zip"
+    return f"recite-backup-{_stamp()}.zip"
 
 
 def cards_filename() -> str:
-    return f"justasimple-reader-cards-{_stamp()}.md"
+    return f"recite-cards-{_stamp()}.md"
 
 
 def anki_filename() -> str:
-    return f"justasimple-reader-cards-{_stamp()}.apkg"
+    return f"recite-cards-{_stamp()}.apkg"
 
 
 def cards_markdown() -> str:
@@ -189,7 +189,7 @@ def write_cards_apkg(destination: Path, *, status: str = "active") -> int:
                     _anki_field(card["back"]),
                     _anki_field(source_text),
                 ],
-                tags=["justasimple-reader", card["status"]],
+                tags=["recite", card["status"]],
                 guid=card["id"],
             )
         )
@@ -268,7 +268,7 @@ def write_backup_archive(destination: Path) -> dict[str, Any]:
 
 # --- portable exports -------------------------------------------------------
 
-LIBRARY_FORMAT = "justasimple-reader-library"
+LIBRARY_FORMAT = "recite-library"
 LIBRARY_VERSION = 1
 MOTIVATION_LABELS = {
     "highlighting": "高亮",
@@ -277,11 +277,11 @@ MOTIVATION_LABELS = {
     "bookmarking": "书签",
 }
 def library_filename() -> str:
-    return f"justasimple-reader-library-{_stamp()}.json"
+    return f"recite-library-{_stamp()}.json"
 
 
 def annotations_filename() -> str:
-    return f"justasimple-reader-annotations-{_stamp()}.md"
+    return f"recite-annotations-{_stamp()}.md"
 
 
 def _load(raw: Any, default: Any) -> Any:

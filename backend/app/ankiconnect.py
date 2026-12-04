@@ -21,11 +21,11 @@ import httpx
 from . import zotero
 
 DEFAULT_URL = "http://127.0.0.1:8765"
-DEFAULT_DECK = "Just a Simple Reader"
+DEFAULT_DECK = "ReCite"
 # The bridge owns its note type so it never depends on the collection's locale:
 # a zh-CN collection has 问答题/正面/背面, not Basic/Front/Back. A configured
 # existing note type is mapped by field order instead.
-DEFAULT_NOTE_TYPE = "Just a Simple Reader"
+DEFAULT_NOTE_TYPE = "ReCite"
 NOTE_FRONT_FIELD = "Front"
 NOTE_BACK_FIELD = "Back"
 ANKICONNECT_VERSION = 6
@@ -387,7 +387,7 @@ async def push_cards(
                                     "duplicateScope": "deck",
                                 },
                                 "tags": [
-                                    "justasimple-reader",
+                                    "recite",
                                     str(card.get("status") or "active"),
                                     tag,
                                 ],

@@ -128,7 +128,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Just a Simple Reader",
+    title="ReCite",
     description="Source-linked reader with a persistent job queue and hybrid retrieval.",
     version="0.2.0",
     lifespan=lifespan,

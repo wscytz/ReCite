@@ -98,19 +98,19 @@ def test_export_endpoints_are_downloads() -> None:
         markdown = client.get("/api/export/cards.md")
         assert markdown.status_code == 200
         assert "attachment" in markdown.headers["content-disposition"]
-        assert "justasimple-reader-cards-" in markdown.headers["content-disposition"]
+        assert "recite-cards-" in markdown.headers["content-disposition"]
         assert "候鸟靠什么定位？" in markdown.text
 
         backup = client.get("/api/export/backup.zip")
         assert backup.status_code == 200
         assert backup.headers["content-type"] == "application/zip"
-        assert "justasimple-reader-backup-" in backup.headers["content-disposition"]
+        assert "recite-backup-" in backup.headers["content-disposition"]
         assert backup.content[:2] == b"PK"
 
         apkg = client.get("/api/export/cards.apkg")
         assert apkg.status_code == 200
         assert apkg.headers["content-type"] == "application/octet-stream"
-        assert "justasimple-reader-cards-" in apkg.headers["content-disposition"]
+        assert "recite-cards-" in apkg.headers["content-disposition"]
         assert apkg.content[:2] == b"PK"
         assert client.get("/api/export/cards.apkg?status=nope").status_code == 422
 
@@ -122,7 +122,7 @@ def test_portable_export_endpoints_are_downloads() -> None:
         assert notes.status_code == 200
         assert notes.headers["content-type"].startswith("text/markdown")
         assert "attachment" in notes.headers["content-disposition"]
-        assert "justasimple-reader-annotations-" in notes.headers["content-disposition"]
+        assert "recite-annotations-" in notes.headers["content-disposition"]
         assert "## 导出手册.pdf" in notes.text
         # Links point at the address the page was opened from.
         assert "(http://testserver/?doc=abcdefabcdef&page=1)" in notes.text
@@ -131,7 +131,7 @@ def test_portable_export_endpoints_are_downloads() -> None:
         assert library.status_code == 200
         assert library.headers["content-type"].startswith("application/json")
         assert "attachment" in library.headers["content-disposition"]
-        assert "justasimple-reader-library-" in library.headers["content-disposition"]
+        assert "recite-library-" in library.headers["content-disposition"]
         assert library.json()["counts"]["documents"] == 3
 
         # Both only read: the exports themselves queue nothing.

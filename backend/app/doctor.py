@@ -257,8 +257,8 @@ def render(info: dict[str, Any]) -> str:
                 if obs.get("available")
                 else "Obsidian 隔离导出: 未配置（可选）"
             ),
-            f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，"
-            f"笔记类型: {anki.get('note_type') or 'Just a Simple Reader'}，仅手动推送）",
+            f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'ReCite'}，"
+            f"笔记类型: {anki.get('note_type') or 'ReCite'}，仅手动推送）",
             "",
         ]
     )

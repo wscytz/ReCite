@@ -24,7 +24,7 @@ export function TopBar({
           <BookOpen size={13} strokeWidth={2.1} aria-hidden="true" />
         </span>
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
-          Just a Simple Reader
+          ReCite
         </span>
       </div>
 

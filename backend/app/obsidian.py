@@ -220,7 +220,7 @@ def build_document_markdown(
         f"# {markdown_text(name)}",
         "",
     ]
-    intro = f"由 Just a Simple Reader 导出 · {document.get('format') or ''} · 共 {document.get('chunk_count') or 0} 个片段"
+    intro = f"由 ReCite 导出 · {document.get('format') or ''} · 共 {document.get('chunk_count') or 0} 个片段"
     if reader_url:
         intro += f" · [打开阅读器]({reader_url})"
     frontmatter += [intro, ""]
