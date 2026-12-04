@@ -32,8 +32,8 @@ MAX_DOC_TEXT_CHARS = 24_000
 MAX_PAGE_SPAN = 50
 
 mcp = MCPServer(
-    "justasimple-reader",
-    title="Just a Simple Reader",
+    "recite",
+    title="ReCite",
     version="0.4.0",
     instructions=(
         "本地学习资料库。先用 search_library 检索，引用时带上 doc_name 与 page；"

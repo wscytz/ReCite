@@ -1,8 +1,20 @@
-# Just a Simple Reader
+# ReCite
 
 本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-当前版本（0.3.0）在 0.2 的引用闭环之上，加入主动学习闭环的第一块：后端苏格拉底四态状态机与「快查 / 深学」双轨，基于 FSRS-6 的只追加复习日志、卡片分诊收件箱与考期感知调度，零外联的交互实验沙箱，以及用 Zod 严格校验的声明式组件（统计图 / 对比表 / 测验卡）。
+当前版本（0.4.2）在引用闭环与学习闭环之上，已加入 Phase 3 的上下文检索、可选重排、空间白板与双人播客，以及 Phase 4 的 Zotero 本机导入与自动导入、AnkiConnect 手动推卡、MCP 回原文链接、Obsidian 隔离导出与多格式导出。
+
+## 命名与兼容标识
+
+产品名为 **ReCite**。为保证已有数据继续可用，少量持久化标识保留旧前缀，不随品牌名变化：
+
+- 浏览器本地设置键：`justasimple-reader.api-settings`、`justasimple-reader.last-document`；
+- 标注 ID：`urn:justasimple-reader:annotation:...`；
+- Obsidian 导出文件名 `jsr-<doc_id>.md` 与 Frontmatter 中的 `jsr_*` 字段；
+- Anki 同步标签 `jsr::card::<card_id>`（Anki 牌组与笔记类型已原地改名为 ReCite）；
+- npm / uv 包名与仓库目录名仍是 `justasimple-reader*`（重命名目录不影响运行）。
+
+这些是技术标识；界面、文档与新建的 Anki 内容使用 ReCite。
 
 ## 0.3 版做了什么
 
@@ -145,7 +157,7 @@
 ```json
 {
   "mcpServers": {
-    "justasimple-reader": {
+    "recite": {
       "command": "uv",
       "args": [
         "run",
@@ -180,7 +192,7 @@
 
 - **Zotero 本机导入（`127.0.0.1:23119`）**：资料库下拉菜单或上传页可打开「从本机 Zotero 导入」，只访问本机 Zotero API（不引入远程 API Key），同时兼容 `imported_file`、`imported_url`（浏览器保存的本地副本）与 `linked_file`（支持 `attachments:` 相对前缀，严格校验允许根目录与符号链接边界，绝不移动或改写 Zotero 原文件）。重复导入同一 `attachmentKey` 幂等返回；导入后的 PDF 在工具栏提供按附件自身 `attachmentKey` 生成的 `zotero://open-pdf/library/items/{attachmentKey}?page={n}` 跳回链接。
 - **Zotero 新存文献自动导入（可选开关，默认关闭）**：在「从本机 Zotero 导入」对话框里打开后，只有**开启之后**新存入 Zotero 的 PDF / EPUB 会被自动导入并排队解析；开启时库里的现有附件记为基线，不会被动。应用运行期间每 20 秒检查一次，应用没开时新存的文献在下次启动后补上；每轮最多导入 3 篇，尚未下载到本地的附件会再等几轮，仍不行则在对话框里列出原因并停止重试（可手动导入）。在阅读器里删除自动导入的资料后它不会再次出现。开关与基线存 SQLite；对 Zotero 始终只读。
-- **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接；首次推送会在 Anki 自动创建笔记类型「Just a Simple Reader」（可用 `ANKI_NOTE_TYPE` 指定已有类型，按前两个字段映射正反面），更换目标牌组时会把已推送卡片一起移动，失败时逐卡显示原因。未启动 Zotero 或 Anki 时所有核心功能照常可用。
+- **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接；首次推送会在 Anki 自动创建笔记类型「ReCite」（可用 `ANKI_NOTE_TYPE` 指定已有类型，按前两个字段映射正反面），更换目标牌组时会把已推送卡片一起移动，失败时逐卡显示原因。未启动 Zotero 或 Anki 时所有核心功能照常可用。
 - **Obsidian 隔离导出（可选）**：在 `backend/.env` 配置 `OBSIDIAN_EXPORT_DIR`（必须是已存在的绝对路径）后，阅读器工具栏出现「Obsidian」按钮；点一下把当前资料的持久标注与关联卡片写成该目录下的 `jsr-<doc_id>.md`。文件带 YAML Frontmatter（`jsr_doc_id`、`jsr_reader_url`、`jsr_annotation_count`、`jsr_card_count` 等），正文包含引文、备注、卡片正反面、来源页码与「回到原文」链接。重复导出按资料 ID 覆盖同一文件；同名文件若不是本工具生成（缺少 `jsr_generated: true` 标记）会拒绝覆盖；导出目录之外的文件一律不读不写。未配置时按钮隐藏，其余功能不受影响。
 
 ### Obsidian Markdown 卡片

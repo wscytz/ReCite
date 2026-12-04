@@ -1,6 +1,6 @@
-# Project Rules — Just a Simple Reader
+# Project Rules — ReCite
 
-本地「分栏溯源阅读器」，也是「个人 AI 学习助手」的阅读与检索主干。改动前先读完本文件；这里写的是不能被顺手改坏的契约。
+本地「分栏溯源阅读器」，也是「个人 AI 学习助手」的阅读与检索主干。产品名是 ReCite；`jsr` / `justasimple-reader` 前缀属于持久化标识（本地设置键、标注 URN、Obsidian 导出前缀、Anki 同步标签、包名），**不要**为了品牌统一而改掉。改动前先读完本文件；这里写的是不能被顺手改坏的契约。
 
 ## 常用命令
 

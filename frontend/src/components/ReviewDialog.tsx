@@ -172,7 +172,7 @@ export function ReviewDialog({
   const [error, setError] = useState<string | null>(null)
   const [ankiStatus, setAnkiStatus] = useState<AnkiBridgeStatus | null>(null)
   const [ankiLoading, setAnkiLoading] = useState(false)
-  const [ankiDeckName, setAnkiDeckName] = useState('Just a Simple Reader')
+  const [ankiDeckName, setAnkiDeckName] = useState('ReCite')
   const [ankiPushing, setAnkiPushing] = useState(false)
   const [ankiResult, setAnkiResult] = useState<AnkiPushResult | null>(null)
   const [ankiError, setAnkiError] = useState<string | null>(null)
@@ -857,7 +857,7 @@ export function ReviewDialog({
                     </button>
                     </div>
                     <p className="mt-1.5 text-[10px] leading-4 text-[#7C7C77]">
-                      写入笔记类型：{ankiStatus.note_type || 'Just a Simple Reader'}
+                      写入笔记类型：{ankiStatus.note_type || 'ReCite'}
                       （首次推送自动创建；可用 backend/.env 的 ANKI_NOTE_TYPE 指定已有类型）
                     </p>
                   </>

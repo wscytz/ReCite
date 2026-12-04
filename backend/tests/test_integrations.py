@@ -361,7 +361,7 @@ def test_ankiconnect_push_is_idempotent_and_explicit(
         if action == "createDeck":
             return httpx.Response(200, json={"result": 1, "error": None})
         if action == "modelNames":
-            return httpx.Response(200, json={"result": ["Basic", "Just a Simple Reader"], "error": None})
+            return httpx.Response(200, json={"result": ["Basic", "ReCite"], "error": None})
         if action == "modelFieldNames":
             return httpx.Response(200, json={"result": ["Front", "Back"], "error": None})
         if action == "notesInfo":
@@ -604,14 +604,14 @@ def test_ankiconnect_creates_a_locale_independent_note_type(client: TestClient, 
     first = client.post("/api/integrations/anki/push", json={"deck_name": "考研电工"})
     assert first.status_code == 200, first.text
     assert first.json()["created"] == 1 and first.json()["failed"] == 0
-    assert fake.created_models == ["Just a Simple Reader"]
-    assert fake.models["Just a Simple Reader"] == ["Front", "Back"]
-    assert fake.pushes[0]["model"] == "Just a Simple Reader"
+    assert fake.created_models == ["ReCite"]
+    assert fake.models["ReCite"] == ["Front", "Back"]
+    assert fake.pushes[0]["model"] == "ReCite"
     assert fake.pushes[0]["fields"]["Front"] == "什么是梯度消失？"
 
     second = client.post("/api/integrations/anki/push", json={"deck_name": "考研电工"})
     assert second.json()["updated"] == 1 and second.json()["created"] == 0
-    assert fake.created_models == ["Just a Simple Reader"], "an existing note type must be reused"
+    assert fake.created_models == ["ReCite"], "an existing note type must be reused"
 
 
 def test_ankiconnect_maps_a_configured_existing_note_type(
