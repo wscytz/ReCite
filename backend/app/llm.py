@@ -343,7 +343,7 @@ async def complete_with_usage(
     """One non-streaming call plus the provider's own token accounting.
 
     ``cached_tokens`` is whatever the provider reports (OpenAI automatic
-    prompt caching, Anthropic cache reads, or a gateway's equivalent). It is
+    prompt caching, provider-specific cache reads, or a gateway's equivalent). It is
     never inferred from the request, so a provider that does not cache
     simply reports zero.
     """
@@ -384,7 +384,7 @@ def _usage_dict(usage: Any) -> dict[str, int]:
             cached = max(cached, int(details.get("cached_tokens") or 0))
         else:
             cached = max(cached, _value_from_object(details, "cached_tokens"))
-    # Anthropic-shaped gateways expose cache reads separately.
+    # Some gateways expose cache reads separately.
     cached = max(cached, value("cache_read_input_tokens"))
     return {
         "prompt_tokens": value("prompt_tokens"),

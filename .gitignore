@@ -38,7 +38,6 @@ frontend/.vite/
 frontend/coverage/
 
 # Local tool settings
-.claude/settings.local.json
 
 # Optional OCR tool generated sidecars
 *.ocr.json

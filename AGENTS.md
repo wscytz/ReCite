@@ -24,7 +24,7 @@ cd backend && uv run pytest tests -q
 # 仅解析 Worker（API 已由别处启动时）
 cd backend && uv run python -m app.worker
 
-# 仅 MCP Server（stdio，供 Claude Desktop / Cursor 调用）
+# 仅 MCP Server（stdio，供支持 MCP 的客户端调用）
 cd backend && uv run python -m app.mcp_server
 
 # 仅前端检查

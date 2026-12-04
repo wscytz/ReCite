@@ -24,7 +24,7 @@
 - **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
 - **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
 - **备份与导出**：卡片可导出为 Markdown；标注可导出为带引文与回跳链接的 Markdown；全量学习数据可导出为一份可读 JSON；配置 `OBSIDIAN_EXPORT_DIR` 后还可把某份资料的标注与关联卡片一键写成带 YAML 元数据的 Obsidian 笔记；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
-- **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。每条结果带 `reader_url`，在浏览器打开即直达原文页并高亮；从 Zotero 导入的 PDF 另带 `zotero_url`。
+- **MCP Server**：通过 stdio 向支持 MCP 的客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。每条结果带 `reader_url`，在浏览器打开即直达原文页并高亮；从 Zotero 导入的 PDF 另带 `zotero_url`。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -141,7 +141,7 @@
 
 ### MCP Server（给外部 Agent）
 
-- `backend/app/mcp_server.py` 通过 stdio 暴露本地资料库，供 Claude Desktop、Cursor 等 MCP 客户端调用；读取同一份 SQLite，不调用模型、不发网络请求。
+- `backend/app/mcp_server.py` 通过 stdio 暴露本地资料库，供支持 MCP 的客户端调用；读取同一份 SQLite，不调用模型、不发网络请求。
 - 工具：
   - `search_library(query, limit, doc_ids?)`：检索并返回带页码的片段；查询没有命中时返回空结果，不拿无关片段充数；
   - `list_documents()` / `get_chunk(chunk_id)` / `get_document_text(doc_id, page_from, page_to)`：资料列表、单块原文（含 W3C selector）、页范围原文；
@@ -223,7 +223,7 @@ justasimple-reader/
 ├── start.sh                    # 构建前端，启动 API + 解析 Worker
 ├── dev.sh                      # 开发模式：Vite + FastAPI + Worker
 ├── check.sh                    # 回归门禁：后端测试 + 依赖一致性 + 前端类型/构建
-├── CLAUDE.md                   # 不可破坏的契约与迭代纪律
+├── AGENTS.md                   # 不可破坏的契约与迭代纪律
 ├── docs/MAINTENANCE.md         # 维护、回滚与手动回归手册
 ├── backend/
 │   ├── pyproject.toml          # 依赖真相源（API 依赖 / dev 组 / worker 组）
