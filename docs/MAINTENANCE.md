@@ -93,7 +93,7 @@ git reset --hard <good-sha>
 - [ ] 在收件箱点「跳到原文」：左侧应切换到来源页并高亮同一段落，弹窗关闭。
 - [ ] 新建牌组并把卡片移入，设置考期后确认显示「保留率 90%」；删除非空牌组应被拒绝，移走卡片后可删除。
 - [ ] 收件箱搜索能按正反面过滤；今日复习里空格显示答案、1–4 评分、U 撤销。
-- [ ] 在「复习 → 统计」下载卡片 Markdown、完整备份与 Anki `.apkg`；zip 内应有 `app.db`、`docs/`、`manifest.json`；APKG 应能被 Anki 正常导入。
+- [ ] 在「复习 → 统计」下载卡片 Markdown、标注 Markdown、全量 JSON、完整备份与 Anki `.apkg`；zip 内应有 `app.db`、`docs/`、`manifest.json`；APKG 应能被 Anki 正常导入。标注 Markdown 里每条笔记应保持为文字（不出现列表/标题/HTML 结构），「回到原文」链接应能打开对应页；全量 JSON 应能整体解析，`counts` 与库里数量一致。
 - [ ] 在 `backend/.env` 打开 `CONTEXTUAL_RETRIEVAL=1` 并配置模型，上传资料后打开「API 设置」：检索增强应显示资料与片段就绪比例；点「生成缺失的上下文」后，资料的 `context_state` 变为 `ready`，回答仍正常。
 - [ ] 配置 `RERANK_BASE_URL` / `RERANK_MODEL` 后提一个中文问题，回答应正常；临时把重排地址改错，回答仍应正常回退。
 - [ ] 在一条带引用的回答下点「加入白板」：应生成概念卡与原文卡；拖动、连线、编辑正文后关闭再打开，内容仍在；原文卡「跳到原文」应定位到对应页并高亮。

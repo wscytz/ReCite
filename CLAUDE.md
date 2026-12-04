@@ -179,6 +179,9 @@ citations → delta* → (error?) → done
 - `GET /api/export/cards.md` 只读：按状态分组导出卡片正反面、来源与到期时间；不修改任何表。
 - `GET /api/export/cards.apkg` 只导出卡片文本（front / back / source），默认只含 `active`；GUID 固定用 card id，重复导入不会重复建卡；不得声称迁移 FSRS 调度状态（Anki 会把它们当新卡）。临时包同样用 BackgroundTask 删除。
 - 导出接口只读，不写数据库、不改任务队列，也不得触发解析、索引或模型调用。
+- `GET /api/export/annotations.md`：按资料分组导出全部标注，每条保留 `TextQuoteSelector` 引文、备注与标签，并附「回到原文」链接；链接前缀取下载请求的 `base_url`，**禁止**写死端口。用户文字必须转义 HTML 尖括号与行首的列表 / 标题 / 引用 / 围栏符号，不能让笔记变成 Markdown 结构或注入 HTML。
+- `GET /api/export/library.json`：一份可移植的全量学习数据，含资料元数据与目录、标注（原始 W3C JSON）、牌组、卡片及重放后的 FSRS 状态、只追加的复习日志、导师会话、白板与播客脚本。**禁止**包含原文分块、`settings`、用量计数、绝对路径与任何密钥。多表读取放在同一事务里，保证是同一时刻的快照。`format` / `version` 是外部格式契约，改结构必须升版本。
+- 新增的导出按钮放在「复习 → 统计」的下载区，和旧导出并排；不要另建入口。
 
 ### 12. MCP Server
 

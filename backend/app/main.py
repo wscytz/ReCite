@@ -1325,6 +1325,41 @@ async def export_cards_markdown() -> Response:
     )
 
 
+@app.get("/api/export/annotations.md")
+async def export_annotations_markdown(request: Request) -> Response:
+    """Every annotation as Markdown; its links use the address the reader was opened from."""
+
+    text = await run_in_threadpool(
+        export.annotations_markdown,
+        str(request.base_url).rstrip("/"),
+    )
+    return Response(
+        content=text,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{export.annotations_filename()}"'
+            ),
+        },
+    )
+
+
+@app.get("/api/export/library.json")
+async def export_library_json() -> Response:
+    """The whole learning library as one readable JSON document."""
+
+    payload = await run_in_threadpool(export.library_json)
+    return Response(
+        content=payload,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{export.library_filename()}"'
+            ),
+        },
+    )
+
+
 @app.get("/api/export/cards.apkg")
 async def export_cards_apkg(status: str = "active") -> FileResponse:
     handle = tempfile.NamedTemporaryFile(
