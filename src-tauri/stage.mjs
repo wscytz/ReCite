@@ -3,7 +3,7 @@
 // tests, .env, caches) are deliberately left out.
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,14 +22,26 @@ await mkdir(path.join(out, "backend"), { recursive: true });
 await mkdir(path.join(out, "frontend"), { recursive: true });
 await mkdir(path.join(out, "bin"), { recursive: true });
 
+const keepAppFile = (source) =>
+  !source.includes("__pycache__") &&
+  !source.endsWith(".pyc") &&
+  path.basename(source) !== ".DS_Store";
+
 await cp(path.join(backend, "app"), path.join(out, "backend", "app"), {
   recursive: true,
-  filter: (source) => !source.includes("__pycache__") && !source.endsWith(".pyc"),
+  filter: keepAppFile,
 });
 for (const file of ["pyproject.toml", "uv.lock"]) {
   await cp(path.join(backend, file), path.join(out, "backend", file));
 }
-await cp(frontend, path.join(out, "frontend", "dist"), { recursive: true });
+const pythonVersion = path.join(backend, ".python-version");
+if (existsSync(pythonVersion)) {
+  await cp(pythonVersion, path.join(out, "backend", ".python-version"));
+}
+await cp(frontend, path.join(out, "frontend", "dist"), {
+  recursive: true,
+  filter: (source) => path.basename(source) !== ".DS_Store",
+});
 
 let uv = process.env.UV_BIN?.trim();
 if (!uv) {
@@ -43,8 +55,10 @@ if (!uv) {
 if (!uv || !existsSync(uv)) {
   throw new Error("uv not found; install it or set UV_BIN to its full path.");
 }
+// Dereference package-manager symlinks (e.g. Homebrew) so staged resources hold a real binary.
+const uvReal = realpathSync(uv);
 const uvName = process.platform === "win32" ? "uv.exe" : "uv";
-await cp(uv, path.join(out, "bin", uvName));
+await cp(uvReal, path.join(out, "bin", uvName));
 if (process.platform !== "win32") {
   const { chmod } = await import("node:fs/promises");
   await chmod(path.join(out, "bin", uvName), 0o755);
@@ -59,5 +73,5 @@ async function sizeOf(directory) {
   return total;
 }
 console.log(
-  `staged runtime: ${(await sizeOf(out) / 1024 / 1024).toFixed(1)} MB (uv: ${uv})`,
+  `staged runtime: ${(await sizeOf(out) / 1024 / 1024).toFixed(1)} MB (uv: ${uvReal})`,
 );

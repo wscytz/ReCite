@@ -72,8 +72,11 @@ export function ChatPanel({
     [documents, selectedDocumentIds],
   )
   const pendingSelected = documents.filter(
-    (document) => selectedDocumentIds.has(document.id) && document.status !== 'ready',
+    (document) =>
+      selectedDocumentIds.has(document.id) &&
+      ['queued', 'parsing', 'indexing'].includes(document.status),
   ).length
+  const failedCount = documents.filter((document) => document.status === 'failed').length
   const materialKinds = useMemo(() => {
     const map: Record<string, MaterialKind> = {}
     for (const document of documents) {
@@ -473,12 +476,18 @@ export function ChatPanel({
               {!canAsk ? (
                 <>
                   <h2 className="mt-2 text-[16px] font-semibold tracking-[-0.02em] text-ink">
-                    {pendingSelected > 0 ? '资料解析中' : '先勾选资料'}
+                    {pendingSelected > 0
+                      ? '资料解析中'
+                      : failedCount > 0 && documents.length === failedCount
+                        ? '资料解析失败'
+                        : '先勾选资料'}
                   </h2>
                   <p className="mt-2 text-[12.5px] leading-[1.7] text-muted">
                     {pendingSelected > 0
                       ? `已勾选的 ${pendingSelected} 份资料还在后台解析，完成后即可提问。`
-                      : '在左侧「资料库」勾选至少一份资料，再开始提问。'}
+                      : failedCount > 0 && documents.length === failedCount
+                        ? '当前资料未能提取到可检索文字（例如扫描版 PDF）。可在左侧「资料库」悬停查看失败原因或重新解析。'
+                        : '在左侧「资料库」勾选至少一份已就绪的资料，再开始提问。'}
                   </p>
                 </>
               ) : (

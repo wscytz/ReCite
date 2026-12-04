@@ -7,6 +7,7 @@ import { ApiError, fetchDocumentBytes } from '../lib/api'
 import { annotationToChunk } from '../lib/annotations'
 import type { ParsedAnnotation } from '../lib/annotations'
 import { buildReaderLink, firstChunkIdOnPage } from '../lib/deeplink'
+import { materialMeta } from '../lib/material'
 import { findQuoteRange } from '../lib/textQuote'
 import type { QuoteAnchor } from '../lib/textQuote'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
@@ -197,8 +198,8 @@ export function EpubViewer({
           const target = pendingJump.current
           pendingJump.current = null
           lastHandledJump.current = target.nonce
-          if (target.chunk.cfi) {
-            void jumpToCfiRef.current(target.chunk.cfi, { exact: target.chunk.text })
+          if (target.chunk.cfi && target.chunk.doc_id === document.id) {
+            void jumpToCfiRef.current(target.chunk.cfi, { exact: target.chunk.text }, target.kind)
           }
         }
       } catch (error) {
@@ -232,7 +233,7 @@ export function EpubViewer({
   }, [document.id, document.name, reloadKey])
 
   const jumpToCfi = useCallback(
-    async (cfi: string, fallbackQuote?: QuoteAnchor) => {
+    async (cfi: string, fallbackQuote?: QuoteAnchor, kind?: MaterialKind) => {
       const view = viewRef.current
       if (!view || !readyRef.current) {
         return
@@ -281,13 +282,14 @@ export function EpubViewer({
         return
       }
       try {
-        target.overlayer.add(cfi, range, Overlayer.highlight)
+        const color = materialMeta(kind ?? document.kind).color
+        target.overlayer.add(cfi, range, Overlayer.highlight, { color })
         window.setTimeout(() => target.overlayer?.remove(cfi), 1800)
       } catch {
         onNotice('这条引用的原文位置可能已变化，已定位到所在章节。')
       }
     },
-    [onNotice],
+    [document.kind, onNotice],
   )
 
   // The highlight effect is declared after jumpToCfi; the load effect above
@@ -297,7 +299,7 @@ export function EpubViewer({
   jumpToCfiRef.current = jumpToCfi
 
   useEffect(() => {
-    if (!highlight || !highlight.chunk.cfi) {
+    if (!highlight || highlight.chunk.doc_id !== document.id || !highlight.chunk.cfi) {
       return
     }
     if (lastHandledJump.current === highlight.nonce) {
@@ -318,8 +320,8 @@ export function EpubViewer({
           suffix: matchingAnnotation.suffix,
         }
       : { exact: highlight.chunk.text }
-    void jumpToCfi(highlight.chunk.cfi, anchor)
-  }, [annotations, highlight, jumpToCfi])
+    void jumpToCfi(highlight.chunk.cfi, anchor, highlight.kind)
+  }, [annotations, document.id, highlight, jumpToCfi])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

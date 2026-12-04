@@ -29,7 +29,7 @@
       "resources/bin/": "bin/"
     },
     "macOS": {
-      "minimumSystemVersion": "11.0",
+      "minimumSystemVersion": "14.0",
       "infoPlist": "Info.plist"
     }
   }

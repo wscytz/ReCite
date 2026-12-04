@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createAnnotation,
   createCard,
@@ -21,6 +21,8 @@ export function useDocumentAnnotations(
 ) {
   const [annotations, setAnnotations] = useState<ParsedAnnotation[]>([])
   const [loading, setLoading] = useState(false)
+  const activeDocIdRef = useRef(document.id)
+  activeDocIdRef.current = document.id
 
   useEffect(() => {
     let cancelled = false
@@ -51,15 +53,18 @@ export function useDocumentAnnotations(
 
   const savePayload = useCallback(
     async (payload: Record<string, unknown>): Promise<ParsedAnnotation | null> => {
+      const targetDocId = document.id
       try {
-        const created = await createAnnotation(document.id, payload)
+        const created = await createAnnotation(targetDocId, payload)
         const parsed = parseAnnotation(created)
-        setAnnotations((current) =>
-          sortAnnotations([
-            ...current.filter((item) => item.storageId !== parsed.storageId),
-            parsed,
-          ]),
-        )
+        if (activeDocIdRef.current === targetDocId) {
+          setAnnotations((current) =>
+            sortAnnotations([
+              ...current.filter((item) => item.storageId !== parsed.storageId),
+              parsed,
+            ]),
+          )
+        }
         return parsed
       } catch (error) {
         onNotice(
@@ -85,18 +90,21 @@ export function useDocumentAnnotations(
 
   const editNote = useCallback(
     async (storageId: string, note: string): Promise<void> => {
+      const targetDocId = document.id
       try {
         const trimmed = note.trim()
-        const updated = await updateAnnotation(document.id, storageId, {
+        const updated = await updateAnnotation(targetDocId, storageId, {
           body: trimmed,
           motivation: trimmed ? 'commenting' : 'highlighting',
         })
         const parsed = parseAnnotation(updated)
-        setAnnotations((current) =>
-          sortAnnotations(
-            current.map((item) => (item.storageId === storageId ? parsed : item)),
-          ),
-        )
+        if (activeDocIdRef.current === targetDocId) {
+          setAnnotations((current) =>
+            sortAnnotations(
+              current.map((item) => (item.storageId === storageId ? parsed : item)),
+            ),
+          )
+        }
       } catch (error) {
         onNotice(
           error instanceof Error && error.message ? error.message : '更新标注备注失败。',
@@ -109,11 +117,14 @@ export function useDocumentAnnotations(
 
   const remove = useCallback(
     async (storageId: string): Promise<void> => {
+      const targetDocId = document.id
       try {
-        await deleteAnnotation(document.id, storageId)
-        setAnnotations((current) =>
-          current.filter((item) => item.storageId !== storageId),
-        )
+        await deleteAnnotation(targetDocId, storageId)
+        if (activeDocIdRef.current === targetDocId) {
+          setAnnotations((current) =>
+            current.filter((item) => item.storageId !== storageId),
+          )
+        }
       } catch (error) {
         onNotice(
           error instanceof Error && error.message ? error.message : '删除标注失败。',
