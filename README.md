@@ -12,7 +12,7 @@
 - **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
 - **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
 - **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
-- **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
+- **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。每条结果带 `reader_url`，在浏览器打开即直达原文页并高亮；从 Zotero 导入的 PDF 另带 `zotero_url`。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -131,10 +131,15 @@
 
 - `backend/app/mcp_server.py` 通过 stdio 暴露本地资料库，供 Claude Desktop、Cursor 等 MCP 客户端调用；读取同一份 SQLite，不调用模型、不发网络请求。
 - 工具：
-  - `search_library(query, limit, doc_ids?)`：检索并返回带页码的片段；
+  - `search_library(query, limit, doc_ids?)`：检索并返回带页码的片段；查询没有命中时返回空结果，不拿无关片段充数；
   - `list_documents()` / `get_chunk(chunk_id)` / `get_document_text(doc_id, page_from, page_to)`：资料列表、单块原文（含 W3C selector）、页范围原文；
   - `list_cards(status?, limit?)` / `create_card(front, back, doc_id?, page?)` / `get_weak_cards(limit?)` / `get_review_summary()`：卡片与复习状态。
 - 除 `create_card` 外全部只读；`create_card` 只创建待审卡片，仍需在应用里审核启用。
+- 回到原文：
+  - 每条检索结果、`get_chunk` 的片段与 `list_documents` 的每个资料都带 `reader_url`，形如 `http://127.0.0.1:8000/?doc=<资料 id>&chunk=<片段 id>&page=<页码>`。在浏览器打开即切到该资料、滚到该页并高亮该段，走的是与引用角标相同的定位链路；只带 `page` 时打开该页并高亮页首片段。
+  - 从 Zotero 导入的 PDF 另带 `zotero_url`（`zotero://open-pdf/library/items/<attachmentKey>?page=<页码>`），可在 Zotero 中打开同一页。
+  - 阅读器工具栏页码旁的「复制本页链接」生成同一种链接，可粘贴进笔记或对话。
+- `reader_url` 的前缀取自 `READER_URL`（默认 `http://127.0.0.1:8000`，即 `./start.sh` 的地址）；只接受本机回环地址，配置成其他主机、带凭据或带查询串时不输出链接。开发模式页面由 Vite 提供，需要设为 `http://localhost:5173`。
 - 配置示例（把 `<仓库绝对路径>` 换成实际路径）：
 
 ```json
@@ -149,7 +154,10 @@
         "python",
         "-m",
         "app.mcp_server"
-      ]
+      ],
+      "env": {
+        "READER_URL": "http://127.0.0.1:8000"
+      }
     }
   }
 }
@@ -223,7 +231,7 @@ justasimple-reader/
 │       ├── podcast.py          # 播客脚本解析、TTS 与 ffmpeg 音频流水线
 │       ├── podcasts.py         # 播客持久化与 Worker 生成编排
 │       ├── export.py           # 备份 zip 与卡片 Markdown 导出
-│       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片）
+│       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片；结果带 reader_url / zotero_url）
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
 │       ├── annotations.py      # W3C 选择器与校验
 │       ├── ingest.py           # PDF 原生文本层抽取与分块
@@ -231,7 +239,7 @@ justasimple-reader/
 ├── frontend/
 │   ├── public/sandbox.html     # 交互实验宿主（零外联 CSP，只接受一次渲染命令）
 │   ├── src/
-│   │   ├── App.tsx             # 资料状态轮询、阅读器切换、删除/重解析
+│   │   ├── App.tsx             # 资料状态轮询、阅读器切换、删除/重解析、深链接落地
 │   │   ├── components/
 │   │   │   ├── PdfViewer.tsx
 │   │   │   ├── EpubViewer.tsx  # foliate-js，CFI 跳转与高亮

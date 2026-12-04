@@ -186,6 +186,9 @@ citations → delta* → (error?) → done
 - 工具名与参数是外部客户端契约：`search_library`、`list_documents`、`get_chunk`、`get_document_text`、`list_cards`、`create_card`、`get_weak_cards`、`get_review_summary`。改签名要同步 README 的配置示例。
 - `create_card` 只能创建 `pending` 卡片，**禁止**直接启用或写复习日志；其余工具只读。
 - MCP 服务不得导入 `app.main`、Docling 或任何 Worker 重型依赖；不得输出 API Key、`.env` 内容或绝对路径以外的私密信息。
+- 回到原文的链接是契约的一部分：`search_library` 的每条结果、`get_chunk` 的片段与 `list_documents` 的每个资料都带 `reader_url`（`?doc=<id>&chunk=<chunk_id>&page=<n>`），从 Zotero 导入的 PDF 另带 `zotero_url`。前缀取自 `READER_URL`（默认 `http://127.0.0.1:8000`），**只允许本机回环地址**；配置成其他主机、带凭据或查询串时不输出链接，不得回退到任何远程地址。MCP 进程导入 `zotero` 只为拼链接，不向 Zotero 发请求。
+- `search_library` 沿用 `/api/search` 的命中语义：查询没有命中时返回空结果，不返回零分片段。
+- 前端深链接 `?doc=&chunk=&page=` 只接受严格的资料 id、片段 id 与正整数页码；`chunk` 不属于 `doc` 时忽略。落地只走既有 `handleJump` → `highlight` 链路，**禁止**另建一套定位；链接只消费一次，随后用 `replaceState` 清掉查询串。
 - 运行方式固定为 `cd backend && uv run python -m app.mcp_server`；依赖 `mcp` 已加入主依赖。
 
 ### 13. 上下文检索与重排（Phase 3）

@@ -12,6 +12,7 @@ import {
   Crop,
   ExternalLink,
   Highlighter,
+  Link,
   List,
   Loader2,
   Minus,
@@ -27,6 +28,7 @@ import {
   buildPdfAnnotationPayload,
 } from '../lib/annotations'
 import type { ParsedAnnotation } from '../lib/annotations'
+import { buildReaderLink } from '../lib/deeplink'
 import { extractPdfRegionText, loadPdfOutline } from '../lib/pdfRegion'
 import type { PdfOutlineEntry } from '../lib/pdfRegion'
 import { zoteroUrlForDocument } from '../lib/integrations'
@@ -739,6 +741,20 @@ export function PdfViewer({
   const controlsDisabled = loading || !pdf
   const zoteroPageUrl = zoteroUrlForDocument(document, currentPage)
 
+  const copyPageLink = async () => {
+    // Same shape as the reader_url the local MCP server hands out.
+    const url = buildReaderLink(
+      { docId: document.id, page: currentPage },
+      window.location.origin,
+    )
+    try {
+      await navigator.clipboard.writeText(url)
+      onNotice(`已复制指向第 ${currentPage} 页的链接。`)
+    } catch {
+      onNotice('复制失败：浏览器没有允许访问剪贴板。')
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-white pl-3.5 pr-2.5">
@@ -794,6 +810,19 @@ export function PdfViewer({
               {document.pages} 页
             </span>
           )}
+
+          {pdf ? (
+            <button
+              type="button"
+              onClick={() => void copyPageLink()}
+              disabled={controlsDisabled}
+              aria-label={`复制指向第 ${currentPage} 页的链接`}
+              title="复制本页链接（可粘贴到笔记或对话里直达本页）"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Link size={13} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          ) : null}
 
           {outline.length > 0 ? (
             <div ref={outlineRootRef} className="relative">
