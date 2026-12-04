@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, List, Loader2, RotateCw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Link, List, Loader2, RotateCw } from 'lucide-react'
 import { makeBook } from 'foliate-js/view.js'
 import type { FoliateBook, FoliateView } from 'foliate-js/view.js'
 import { Overlayer } from 'foliate-js/overlayer.js'
 import { ApiError, fetchDocumentBytes } from '../lib/api'
 import { annotationToChunk } from '../lib/annotations'
 import type { ParsedAnnotation } from '../lib/annotations'
+import { buildReaderLink, firstChunkIdOnPage } from '../lib/deeplink'
 import { findQuoteRange } from '../lib/textQuote'
 import type { QuoteAnchor } from '../lib/textQuote'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
@@ -76,6 +77,9 @@ export function EpubViewer({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [fraction, setFraction] = useState<number | null>(null)
+  // Spine index (0-based) of the chapter in view; EPUB chunks number pages
+  // from 1 in the same order, so the first chunk is `{doc}_p{index + 1}_0`.
+  const [sectionIndex, setSectionIndex] = useState<number | null>(null)
   const [toc, setToc] = useState<TocEntry[]>([])
   const [tocOpen, setTocOpen] = useState(false)
   const [annotationsOpen, setAnnotationsOpen] = useState(false)
@@ -147,6 +151,16 @@ export function EpubViewer({
     }
     view.addEventListener('relocate', handleRelocate)
 
+    // The view re-emits relocate without the spine index, so the chapter
+    // number comes straight from the paginator's own event. It exists only
+    // after the book is opened.
+    const handleRendererRelocate = (event: Event) => {
+      const detail = (event as CustomEvent<{ index?: number }>).detail
+      if (typeof detail?.index === 'number' && Number.isFinite(detail.index)) {
+        setSectionIndex(detail.index)
+      }
+    }
+
     const load = async () => {
       try {
         const bytes = await fetchDocumentBytes(document.id, controller.signal)
@@ -164,6 +178,7 @@ export function EpubViewer({
         if (disposed) {
           return
         }
+        view.renderer?.addEventListener('relocate', handleRendererRelocate)
         // foliate opens the book but renders nothing until a page is asked
         // for; the reference reader calls renderer.next() at this point.
         try {
@@ -204,6 +219,7 @@ export function EpubViewer({
       disposed = true
       controller.abort()
       view.removeEventListener('relocate', handleRelocate)
+      view.renderer?.removeEventListener('relocate', handleRendererRelocate)
       try {
         view.close()
       } catch {
@@ -411,6 +427,26 @@ export function EpubViewer({
     return `${Math.min(100, Math.max(0, Math.round(fraction * 100)))}%`
   }, [fraction])
 
+  const copySectionLink = async () => {
+    // Same shape as the reader_url the MCP server hands out for PDFs; the
+    // section's first chunk carries the CFI that reopens this place.
+    const page = sectionIndex === null ? null : sectionIndex + 1
+    const url = buildReaderLink(
+      {
+        docId: document.id,
+        chunkId: page ? firstChunkIdOnPage(document.id, page) : null,
+        page,
+      },
+      window.location.origin,
+    )
+    try {
+      await navigator.clipboard.writeText(url)
+      onNotice(page ? `已复制指向第 ${page} 章的链接。` : '已复制本书链接。')
+    } catch {
+      onNotice('复制失败：浏览器没有允许访问剪贴板。')
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-white pl-3.5 pr-2.5">
@@ -433,6 +469,21 @@ export function EpubViewer({
           <span className="min-w-[52px] text-right font-mono text-[11px] tabular-nums text-muted">
             {progress}
           </span>
+
+          <button
+            type="button"
+            onClick={() => void copySectionLink()}
+            disabled={loading}
+            aria-label={
+              sectionIndex === null
+                ? '复制本书链接'
+                : `复制指向第 ${sectionIndex + 1} 章的链接`
+            }
+            title="复制当前位置的链接（可粘贴到笔记或对话里直达本章）"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Link size={13} strokeWidth={1.9} aria-hidden="true" />
+          </button>
 
           <AnnotationsPopover
             document={document}

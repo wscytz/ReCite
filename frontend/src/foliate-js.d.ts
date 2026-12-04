@@ -27,7 +27,7 @@ declare module 'foliate-js/view.js' {
     goRight(): Promise<void>
     resolveNavigation(target: unknown): FoliateResolved | undefined
     getCFI(index: number, range?: Range): string
-    renderer?: { getContents(): FoliateContent[]; next?(distance?: number): Promise<void> }
+    renderer?: HTMLElement & { getContents(): FoliateContent[]; next?(distance?: number): Promise<void> }
   }
 
   export interface FoliateTocItem {
