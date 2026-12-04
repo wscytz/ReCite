@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="#2E3846" />
+
+  
+  <g transform="translate(264, 266) rotate(-32)">
+    
+    <path d="M -158 -90
+             L -158 92
+             Q -88 86, -18 98
+             C -10 113, 12 113, 20 98
+             Q 86 92, 150 100
+             L 148 74
+             L 0 58
+             L -158 -90 Z" fill="#4B5E72" stroke="#232C38" stroke-width="7" stroke-linejoin="round" />
+
+    
+    <path d="M -16 95 Q 1 85, 18 95" fill="none" stroke="#232C38" stroke-width="5" stroke-linecap="round" />
+
+    
+    <path d="M -149 -96
+             L -149 82
+             C -82 66, -26 68, 0 92
+             L 0 82
+             C -24 54, -76 50, -142 66
+             L -142 -102 Z" fill="#9EB0C0" stroke="#232C38" stroke-width="6.5" stroke-linejoin="round" />
+    <path d="M -145 74 C -80 58, -26 60, -3 86" fill="none" stroke="#5A6C7E" stroke-width="2.5" stroke-linecap="round" />
+
+    
+    <path d="M 0 88
+             C 40 66, 96 66, 152 82
+             L 150 48
+             C 96 38, 40 44, 0 74 Z" fill="#B8C5D1" stroke="#232C38" stroke-width="6.5" stroke-linejoin="round" />
+
+    
+    <path d="M 0 85
+             C 36 52, 92 44, 153 58
+             L 152 20
+             C 94 14, 36 28, 0 70 Z" fill="#D4DDE6" stroke="#232C38" stroke-width="6.5" stroke-linejoin="round" />
+
+    
+    <path d="M -142 -102
+             C -76 -118, -24 -114, 0 -86
+             L 0 82
+             C -24 54, -76 50, -142 66 Z" fill="#5B7085" stroke="#232C38" stroke-width="7" stroke-linejoin="round" />
+
+    
+    <g fill="none" stroke="#E3E9EF" stroke-width="6.5" stroke-linecap="butt">
+      <path d="M -118 -83 Q -68 -95, -22 -78" />
+      <path d="M -118 -67 Q -68 -79, -22 -62" />
+      <path d="M -118 -51 Q -68 -63, -22 -46" />
+      <path d="M -118 -35 Q -68 -47, -22 -30" />
+      <path d="M -118 -19 Q -68 -31, -22 -14" />
+      <path d="M -118  -3 Q -68 -15, -22   2" />
+      <path d="M -118  13 Q -68   1, -22  18" />
+      <path d="M -118  29 Q -68  17, -22  34" />
+      <path d="M -118  45 Q -68  33, -38  47" />
+    </g>
+
+    
+    <path d="M 0 -86
+             C 32 -134, 92 -140, 154 -128
+             L 154 34
+             C 92 22, 32 34, 0 82 Z" fill="#EDF1F5" stroke="#232C38" stroke-width="7" stroke-linejoin="round" />
+
+    
+    <g fill="none" stroke="#2B3644" stroke-width="6.5" stroke-linecap="butt">
+      <path d="M 22 -89   Q 68 -113,   128 -110" />
+      <path d="M 22 -73.5 Q 68  -97.5, 128  -94.5" />
+      <path d="M 22 -58   Q 68  -82,   128  -79" />
+      <path d="M 22 -42.5 Q 68  -66.5, 128  -63.5" />
+      <path d="M 22 -27   Q 68  -51,   128  -48" />
+      <path d="M 22 -11.5 Q 68  -35.5, 128  -32.5" />
+      <path d="M 22   4   Q 68  -20,   128  -17" />
+      <path d="M 22  19.5 Q 68   -4.5, 128   -1.5" />
+      <path d="M 22  35   Q 68   11,   112   14" />
+    </g>
+
+    
+    <path d="M -10 -94 L 0 -86 L 0 82 L -10 70 Z" fill="#232C38" opacity="0.16" />
+    <path d="M 0 -86 L 11 -102 L 11 65 L 0 82 Z" fill="#232C38" opacity="0.09" />
+    <line x1="0" y1="-86" x2="0" y2="82" stroke="#232C38" stroke-width="6.5" stroke-linecap="round" />
+  </g>
+
+  
+  
+  <path d="M 306 154 A 52 52 0 1 0 222.0 195.0 L 288.2 246.7" fill="none" stroke="#232C38" stroke-width="45" stroke-linecap="butt" />
+  <polygon points="291.8,229.2 304.4,239.0 308.3,253.5 299.7,264.5 284.6,264.2 272.0,254.4" fill="#232C38" stroke="#232C38" stroke-width="13" stroke-linejoin="round" />
+
+  
+  <path d="M 306 154 A 52 52 0 1 0 222.0 195.0 L 288.2 246.7" fill="none" stroke="#D38A2B" stroke-width="32" stroke-linecap="butt" />
+  <polygon points="291.8,229.2 304.4,239.0 308.3,253.5 299.7,264.5 284.6,264.2 272.0,254.4" fill="#D38A2B" />
+
+  
+  <path d="M 306 154 A 52 52 0 0 1 292.6 188.8 L 193.6 298.8" fill="none" stroke="#232C38" stroke-width="45" stroke-linecap="butt" />
+  <circle cx="193.6" cy="298.8" r="22.5" fill="#232C38" />
+  <path d="M 304.9 143.2 A 52 52 0 0 1 292.6 188.8 L 193.6 298.8" fill="none" stroke="#D38A2B" stroke-width="32" stroke-linecap="round" />
+</svg>

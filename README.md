@@ -299,6 +299,7 @@ macOS 上可以打成独立窗口的应用，不再依赖浏览器标签页：
   - `.env`：模型与桥接配置（首次启动会生成注释模板）。
 - 迁移现有资料：退出应用，把仓库 `backend/data/` 的内容复制到上述 `data/` 目录。
 - 退出时壳会调用带一次性令牌的 `/api/internal/shutdown`，等待 API 停止后再结束 Worker；端口固定 8000。
+- 图标源文件是 `src-tauri/icons/recite.svg`；改图后运行 `node src-tauri/icons/build.mjs`（需要 `rsvg-convert`）重新生成全部平台图标，再 `./desktop.sh build`。
 - 构建产物未签名；macOS 首次打开可右键「打开」，Windows 会经过 SmartScreen 提示。
 - Windows 构建需要在本机安装 Rust、Node 与 uv，然后在仓库根目录执行同样的 `./desktop.sh build`（Git Bash 可用）。
 

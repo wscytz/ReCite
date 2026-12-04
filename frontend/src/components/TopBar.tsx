@@ -1,4 +1,4 @@
-import { AudioLines, BookOpen, GraduationCap, LayoutDashboard, Search, Settings2 } from 'lucide-react'
+import { AudioLines, GraduationCap, LayoutDashboard, Search, Settings2 } from 'lucide-react'
 
 interface TopBarProps {
   onOpenSearch: () => void
@@ -20,9 +20,14 @@ export function TopBar({
   return (
     <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-line bg-white px-4 sm:px-5">
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-ink text-white">
-          <BookOpen size={13} strokeWidth={2.1} aria-hidden="true" />
-        </span>
+        <img
+          src="/recite-icon.svg"
+          alt=""
+          width={28}
+          height={28}
+          aria-hidden="true"
+          className="h-7 w-7 shrink-0"
+        />
         <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">
           ReCite
         </span>
