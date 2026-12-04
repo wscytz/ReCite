@@ -82,9 +82,12 @@ def load_deck(deck_id: str = DEFAULT_DECK_ID) -> Deck:
     return _row_to_deck(row)
 
 
-def list_decks() -> list[Deck]:
-    with db.connect() as connection:
+def list_decks(connection: sqlite3.Connection | None = None) -> list[Deck]:
+    if connection is not None:
         rows = connection.execute("SELECT * FROM decks ORDER BY created_at").fetchall()
+        return [_row_to_deck(row) for row in rows]
+    with db.connect() as owned:
+        rows = owned.execute("SELECT * FROM decks ORDER BY created_at").fetchall()
     return [_row_to_deck(row) for row in rows]
 
 
@@ -345,7 +348,7 @@ def all_cards(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     """
 
     rows = connection.execute("SELECT * FROM cards ORDER BY created_at, id").fetchall()
-    decks = {deck.id: deck for deck in list_decks()}
+    decks = {deck.id: deck for deck in list_decks(connection)}
     now = _now()
     return [
         _row_to_card(row, decks[row["deck_id"]], now, connection)

@@ -77,6 +77,6 @@ backend/.venv/bin/python -m pytest tools/ocr/tests -q
 
 ## 不做的事
 
-- 不把 PaddleOCR/PaddlePaddle 加入 `backend/requirements.txt` 或 FastAPI 进程。
+- 不把 PaddleOCR/PaddlePaddle 加入 `backend/pyproject.toml` 或 FastAPI 进程。
 - 不自动把整本书 OCR 后塞进资料库；先按章节/页码试跑，人工看高亮与检索质量。
 - 不承诺公式变成 LaTeX；公式页继续使用 Snip。

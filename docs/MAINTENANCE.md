@@ -13,7 +13,7 @@
 | SSE 顺序 | `citations` 第一条；随后 `delta`；失败时 `error`；最后一定 `done`。 |
 | 任务队列 | 解析与建索引只在 Worker 里；任务可重入、按页检查点、失败写清原因。 |
 | 检索 | LanceDB 全文固定 `base_tokenizer="icu"`；读前 `checkout_latest()`；不可用时回退 BM25。 |
-| 内容安全 | 生产页面由 FastAPI 下发 CSP；EPUB 内容在 foliate-js 的沙箱 iframe 中，禁止同时丢掉 `allow-scripts` 与 `allow-same-origin` 而不提供其他隔离。 |
+| 内容安全 | 生产页面（含 `/` 与 `/index.html`）由 FastAPI 下发严格 CSP 与 `X-Frame-Options: DENY`；`foliate-js` 因 WebKit 事件要求在 EPUB iframe 中同时启用 `allow-same-origin` 与 `allow-scripts`，因此 FastAPI 的 CSP 是阻止书本脚本与外联的硬防线，绝不能在任何 HTML 入口漏发；`/api/*` 拒绝非本机 `Origin`。 |
 | 定位 | 每个分块与标注都带 W3C selector，并冗余保存 TextQuoteSelector。 |
 | 卡片跳原文 | 只通过 `GET /api/chunks/{id}` 取 chunk，再走既有 highlight / 文档切换链路；不要另建一套定位。 |
 | 深学状态机 | 阶段固定 `diagnostic → scaffolding → retrieval_check → consolidation`（另有 `complete`）；尝试计数与答案封锁由后端维护；模型首行控制行 `<<TUTOR ...>>` 必须在流中剥离。 |
@@ -28,7 +28,7 @@
 | 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
 | 双人播客 | 脚本 JSON + OpenAI 兼容 TTS + ffmpeg；每条台词独立合成，轮换间 400ms 静音，时间轴毫秒级；音频是可重建产物，删除播客必须删音频。 |
 | 复习日志 | SQLite `reviews` 只追加；撤销是追加 `op='undo'` 并指向被撤销的 `seq`；卡片 FSRS 状态由日志重放得出，不能把缓存当唯一真相。 |
-| 存储 | SQLite `app.db` 是真相源，`lancedb/` 与 `docs/` 可重建；不引入独立数据库服务。 |
+| 存储 | SQLite `app.db` 是用户学习数据真相源（不可当临时缓存删除），`lancedb/` 与 `podcasts/` 可重建；不引入独立数据库服务。 |
 
 如果章程和代码不一致，以当前代码行为为准，先把章程补正再继续开发。
 
@@ -107,26 +107,29 @@ git reset --hard <good-sha>
 
 改了坐标、SSE、缩放或引用链路，必须先过这条线。
 
-## 4. 数据是缓存，依赖锁是真相
+## 4. 备份与缓存边界，依赖锁是真相
 
-`backend/data/` 是可重建缓存：原始 PDF/EPUB 请自己另存。重建方式：
+`backend/data/app.db` 保存了全部标注、卡片、FSRS 复习日志、导师会话、白板、播客脚本与设置，**不是可随意清空的临时缓存**；原始 PDF/EPUB 仍建议自行保留一份。
 
-```bash
-cd ~/projects/justasimple-reader
-./start.sh   # 先停掉正在跑的服务
-rm -rf backend/data/app.db backend/data/app.db-* backend/data/lancedb
-find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
-```
-
-启动后重新上传即可。0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次，旧文件保留不动。
-
-需要换机或留档时，用「复习 → 统计 → 下载完整备份」，或：
+需要换机、留档或清库前，务必先通过「复习 → 统计 → 下载完整备份」导出备份，或执行：
 
 ```bash
 curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 ```
 
-包内 `app.db` + `docs/` 是恢复单元，`lancedb/` 会在下次启动时重建。恢复步骤：停服务，把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再 `./start.sh`。
+包内 `app.db` + `docs/` 是恢复单元，`lancedb/` 与 `podcasts/` 不进包；`lancedb/` 会在下次启动时自动检测并重建。恢复步骤：停服务，把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再 `./start.sh`。
+
+- **只重建检索索引**（保留全部学习记录）：停掉服务后只删 `backend/data/lancedb/`，再启动 `./start.sh` 即可自动重建。
+- **彻底清空重来**（会永久删除所有标注、卡片与复习记录，请先确认已备份）：
+
+```bash
+cd ~/projects/justasimple-reader
+# 先停掉正在运行的 ./start.sh / ./dev.sh 或桌面应用
+rm -rf backend/data/app.db backend/data/app.db-* backend/data/lancedb backend/data/podcasts
+find backend/data/docs -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+```
+
+启动后重新上传即可。0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次，旧文件保留不动。
 
 - 前端依赖以 `frontend/package-lock.json` 为准；重装用 `npm ci`，升级后把 lock 一起提交。
 - 后端依赖以 `backend/pyproject.toml` + `backend/uv.lock` 为准；改依赖用 `uv add` / `uv remove`（Worker 依赖加 `--group worker`），并提交 `uv.lock`。
@@ -136,8 +139,8 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 
 - 先用一个真实章节跑完整闭环：上传、勾选、提问、点角标、复制 Markdown 卡片。记下哪里卡住、多久出现一次。
 - 只有真实痛点反复出现时才升级。一次只改一个点，改完过第 3 节的回归线。
-- 已经有的不要再造：一键启动、PDF.js 资源本地化、双色资料类型、Snip、EPUB、图表、Markdown 导出都已可用。
-- 刻意不做：把重型解析放进 API 进程、同步上传解析、LightRAG 默认底座、桌面打包（Tauri + PyInstaller）、容器化。
+- 已经有的不要再造：一键启动、桌面薄壳、PDF.js 资源本地化、双色资料类型、Snip、EPUB、图表、Markdown 导出都已可用。
+- 刻意不做：把重型解析放进 API 进程、同步上传解析、LightRAG 默认底座、把 Python/Docling 塞进单文件 PyInstaller 包、容器化。
 - 想做新功能时先写一句「它解决哪个已观察到的痛点、怎么验证」。写不出来就不做。
 
 ## 真实检索评测

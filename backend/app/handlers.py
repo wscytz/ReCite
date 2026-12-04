@@ -25,7 +25,7 @@ EMPTY_EPUB_HINT = "EPUB 中没有可提取的文字章节。"
 
 # Parsing an intact file rarely succeeds on a second try; talking to an
 # embedding provider or writing the index can.
-MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3, "contextualize": 2, "podcast": 1}
+MAX_ATTEMPTS = {"parse": 2, "index": 3, "reindex": 2, "unindex": 3, "contextualize": 1, "podcast": 1}
 
 
 def enqueue_parse(doc_id: str, *, force: bool = False) -> str:
@@ -262,7 +262,7 @@ def handle_contextualize(job: Job, report) -> None:
         store.set_context_state(doc_id, "failed", model=config.model, error=message)
         if isinstance(exc, JobFailed):
             raise
-        raise JobFailed("生成检索上下文失败：" + message) from exc
+        raise JobFailed("生成检索上下文失败：" + message, retryable=False) from exc
 
     if reused:
         logger.info("Reused %s cached contexts for %s", reused, doc_id)

@@ -206,18 +206,14 @@ def fail(
     return "failed"
 
 
-def requeue_stale(*, force: bool = False) -> int:
-    """Return abandoned jobs to the queue.
-
-    Normally only jobs whose lease expired move. ``force`` is for the moment a
-    job process has just exited: nothing can be running then, whatever the
-    leases say.
-    """
+def requeue_stale_with_failed(*, force: bool = False) -> tuple[int, list[Job]]:
+    """Return abandoned jobs to the queue, plus any jobs that exhausted retries."""
 
     now = db.utcnow()
+    failed_jobs: list[Job] = []
     with db.transaction() as connection:
         rows = connection.execute(
-            "SELECT id, attempts, max_attempts FROM jobs WHERE status = 'running'"
+            "SELECT * FROM jobs WHERE status = 'running'"
             + ("" if force else " AND lease_until < ?"),
             () if force else (now,),
         ).fetchall()
@@ -228,12 +224,27 @@ def requeue_stale(*, force: bool = False) -> int:
                     " error = COALESCE(error, '处理进程意外退出。') WHERE id = ?",
                     (now, row["id"]),
                 )
+                updated = connection.execute("SELECT * FROM jobs WHERE id = ?", (row["id"],)).fetchone()
+                if updated is not None:
+                    failed_jobs.append(_job_from_row(updated))
             else:
                 connection.execute(
                     "UPDATE jobs SET status = 'queued', not_before = ?, lease_until = NULL WHERE id = ?",
                     (now, row["id"]),
                 )
-    return len(rows)
+    return len(rows), failed_jobs
+
+
+def requeue_stale(*, force: bool = False) -> int:
+    """Return abandoned jobs to the queue.
+
+    Normally only jobs whose lease expired move. ``force`` is for the moment a
+    job process has just exited: nothing can be running then, whatever the
+    leases say.
+    """
+
+    count, _ = requeue_stale_with_failed(force=force)
+    return count
 
 
 def prune_finished(*, keep_hours: int = 72) -> int:

@@ -93,6 +93,20 @@ class SnipContext:
     doc_name: str
 
 
+def _same_endpoint(caller_base_url: str | None) -> bool:
+    """Whether the caller is still targeting the backend's own endpoint.
+
+    A caller that redirects requests to a different Base URL must never inherit
+    the server's .env API key, or a browser setting / forged request could send
+    the backend key to an unrelated server.
+    """
+
+    if not caller_base_url:
+        return True
+    env_base = (os.getenv("OPENAI_BASE_URL") or "").strip() or DEFAULT_BASE_URL
+    return caller_base_url.rstrip("/") == env_base.rstrip("/")
+
+
 def resolve_llm_config(
     *,
     body_api_key: str | None,
@@ -102,8 +116,10 @@ def resolve_llm_config(
     header_base_url: str | None,
     header_model: str | None,
 ) -> LlmConfig:
-    api_key = _first(body_api_key, header_api_key, os.getenv("OPENAI_API_KEY")) or "local"
-    base_url = _first(body_base_url, header_base_url, os.getenv("OPENAI_BASE_URL")) or DEFAULT_BASE_URL
+    caller_base_url = _first(body_base_url, header_base_url)
+    env_api_key = os.getenv("OPENAI_API_KEY") if _same_endpoint(caller_base_url) else None
+    api_key = _first(body_api_key, header_api_key, env_api_key) or "local"
+    base_url = _first(caller_base_url, os.getenv("OPENAI_BASE_URL")) or DEFAULT_BASE_URL
     model = _first(body_model, header_model, os.getenv("OPENAI_MODEL")) or DEFAULT_MODEL
     return LlmConfig(
         api_key=api_key,
@@ -194,9 +210,11 @@ def model_config_is_set(
     with no real key is *not* configured.
     """
 
+    caller_base_url = _first(body_base_url, header_base_url)
+    env_api_key = os.getenv("OPENAI_API_KEY") if _same_endpoint(caller_base_url) else None
     return model_endpoint_configured(
-        _first(body_api_key, header_api_key, os.getenv("OPENAI_API_KEY")),
-        _first(body_base_url, header_base_url, os.getenv("OPENAI_BASE_URL")),
+        _first(body_api_key, header_api_key, env_api_key),
+        _first(caller_base_url, os.getenv("OPENAI_BASE_URL")),
     )
 
 

@@ -498,7 +498,7 @@ export function PdfViewer({
   }, [highlight])
 
   useEffect(() => {
-    if (!highlight || !pdf || pageSizes.length === 0) {
+    if (!highlight || highlight.chunk.doc_id !== document.id || !pdf || pageSizes.length === 0) {
       return
     }
     if (lastHandledJump.current === highlight.nonce) {

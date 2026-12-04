@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import html
 import json
+import re
 import sqlite3
 import zipfile
 import zlib
@@ -292,6 +293,24 @@ def _load(raw: Any, default: Any) -> Any:
     return value if isinstance(value, type(default)) else default
 
 
+_ABS_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:\\[^\s\"'<>|]+|/(?:Users|home|private|var|tmp|opt|etc|Volumes|root|srv|mnt)/[^\s\"'<>|,;:)]+)"
+)
+
+
+def _strip_local_paths(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
+        return value
+    cleaned = value
+    for root in (paths.DATA_DIR, paths.PROJECT_DIR):
+        cleaned = cleaned.replace(str(root), "<local>")
+    return _ABS_PATH_RE.sub("<path>", cleaned)
+
+
+def _inline_markdown(value: Any) -> str:
+    return markdown_text(str(value or "").replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip())
+
+
 def library_export() -> dict[str, Any]:
     """Everything the user made or learned, as readable JSON.
 
@@ -299,12 +318,16 @@ def library_export() -> dict[str, Any]:
     their tables of contents and annotations, decks, cards with their replayed
     FSRS state, the append-only review log, tutor sessions, whiteboards and
     podcast scripts. Chunk text is left out (it is rebuilt from the source
-    files), and so are settings and usage accounting.
+    files), and so are settings, usage accounting and local filesystem paths.
     """
 
+    store.ensure_data_dirs()
     with db.connect() as connection:
         # One read transaction, so every table shows the same moment.
         connection.execute("BEGIN")
+        doc_metas = store.list_documents_in(connection)
+        tocs = store.load_tocs_in(connection)
+        decks = cards.list_decks(connection)
         annotation_rows = connection.execute(
             "SELECT doc_id, annotation_json FROM annotations ORDER BY created_at, id"
         ).fetchall()
@@ -345,7 +368,7 @@ def library_export() -> dict[str, Any]:
                 "script": _load(row["script_json"], {}),
                 "timeline": _load(row["timeline_json"], []),
                 "duration_ms": int(row["duration_ms"]),
-                "error": row["error"],
+                "error": _strip_local_paths(row["error"]),
                 "created_at": str(row["created_at"]),
                 "updated_at": str(row["updated_at"]),
             }
@@ -369,17 +392,19 @@ def library_export() -> dict[str, Any]:
         ]
         connection.execute("COMMIT")
 
-    annotations: dict[str, list[dict[str, Any]]] = {}
+    annotations_by_doc: dict[str, list[dict[str, Any]]] = {}
     for row in annotation_rows:
         annotation = _load(row["annotation_json"], {})
         if annotation:
-            annotations.setdefault(str(row["doc_id"]), []).append(annotation)
+            annotations_by_doc.setdefault(str(row["doc_id"]), []).append(annotation)
 
     documents = []
-    for meta in reversed(store.list_documents()):
+    for meta in reversed(doc_metas):
         entry = dict(meta)
-        entry["toc"] = store.load_toc(meta["id"])
-        entry["annotations"] = annotations.get(meta["id"], [])
+        entry["error"] = _strip_local_paths(entry.get("error"))
+        entry["context_error"] = _strip_local_paths(entry.get("context_error"))
+        entry["toc"] = tocs.get(meta["id"], [])
+        entry["annotations"] = annotations_by_doc.get(meta["id"], [])
         documents.append(entry)
 
     return {
@@ -390,7 +415,7 @@ def library_export() -> dict[str, Any]:
         "counts": {
             "documents": len(documents),
             "annotations": sum(len(entry["annotations"]) for entry in documents),
-            "decks": len(cards.list_decks()),
+            "decks": len(decks),
             "cards": len(all_cards),
             "reviews": len(reviews),
             "tutor_sessions": len(tutor_sessions),
@@ -398,7 +423,7 @@ def library_export() -> dict[str, Any]:
             "podcasts": len(podcasts),
         },
         "documents": documents,
-        "decks": [dataclasses.asdict(deck) for deck in cards.list_decks()],
+        "decks": [dataclasses.asdict(deck) for deck in decks],
         "cards": all_cards,
         "reviews": reviews,
         "tutor_sessions": tutor_sessions,
@@ -468,7 +493,7 @@ def _annotation_block(
         for part in (
             f"**第 {page} 页**" if page else "",
             MOTIVATION_LABELS.get(motivation, motivation),
-            _local_time(annotation.get("created")),
+            _inline_markdown(_local_time(annotation.get("created"))),
         )
         if part
     )
@@ -483,7 +508,11 @@ def _annotation_block(
         note_lines = markdown_text(note).split("\n")
         blocks.append(["  备注：" + note_lines[0]] + ["  " + line for line in note_lines[1:]])
     if tags:
-        blocks.append(["  标签：" + " ".join(tag if tag.startswith("#") else f"#{tag}" for tag in tags)])
+        escaped_tags = [
+            _inline_markdown(tag if tag.startswith("#") else f"#{tag}")
+            for tag in tags
+        ]
+        blocks.append(["  标签：" + " ".join(tag for tag in escaped_tags if tag)])
     for block in blocks:
         lines += block + [""]
 

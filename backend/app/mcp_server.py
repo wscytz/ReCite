@@ -25,7 +25,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from . import cards, retrieval, store, zotero
+from . import __version__, cards, retrieval, store, zotero
 from .links import DEFAULT_READER_URL, reader_base_url, reader_link
 
 MAX_DOC_TEXT_CHARS = 24_000
@@ -34,7 +34,7 @@ MAX_PAGE_SPAN = 50
 mcp = MCPServer(
     "recite",
     title="ReCite",
-    version="0.4.0",
+    version=__version__,
     instructions=(
         "本地学习资料库。先用 search_library 检索，引用时带上 doc_name 与 page；"
         "需要原文时用 get_chunk 或 get_document_text。"
@@ -93,7 +93,7 @@ def _documents(ready_only: bool = True) -> dict[str, dict[str, Any]]:
 
 def _doc_scope(doc_ids: list[str] | None, documents: dict[str, dict[str, Any]]) -> list[str]:
     if doc_ids:
-        return [doc_id for doc_id in dict.fromkeys(doc_ids) if doc_id]
+        return [doc_id for doc_id in dict.fromkeys(doc_ids) if doc_id in documents]
     return list(documents)
 
 
@@ -121,7 +121,13 @@ async def search_library(
                 "message": "资料库为空，或没有已就绪的资料。",
             }
         )
-    chunks = await retrieval.retrieve_top_chunks(scope, query, top_k=limit, require_match=True)
+    chunks = await retrieval.retrieve_top_chunks(
+        scope,
+        query,
+        top_k=limit,
+        require_match=True,
+        local_only=True,
+    )
     return _json({"query": query, "results": [_locate(chunk, documents) for chunk in chunks]})
 
 
@@ -139,6 +145,7 @@ def list_documents() -> str:
             "status": document["status"],
             "source": _source_provider(document),
             "reader_url": reader_link(document["id"]),
+            "zotero_url": _zotero_link(document, None),
         }
         for document in store.list_documents()
     ]

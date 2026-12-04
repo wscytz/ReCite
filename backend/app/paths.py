@@ -1,6 +1,12 @@
-"""Filesystem layout. Everything under DATA_DIR is rebuildable or re-uploadable.
+"""Filesystem layout and environment file loading.
 
-READER_DATA_DIR overrides the data directory (tests point it at a temp dir).
+``app.db`` holds user learning data (annotations, cards, review logs, boards,
+podcast scripts and settings); ``docs/`` holds imported source copies. Only
+``lancedb/`` and generated podcast audio are rebuildable caches.
+
+``READER_DATA_DIR`` overrides the data directory (tests point it at a temp dir).
+``READER_ENV_FILE`` points to an explicit ``.env`` file (the desktop shell sets
+this to the application data directory's ``.env``).
 """
 
 from __future__ import annotations
@@ -13,9 +19,12 @@ from dotenv import load_dotenv
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_DIR = BACKEND_DIR.parent
 
-# The API and the worker are separate processes. Loading here, before any
-# settings are read, gives both the same backend/.env defaults.
-load_dotenv(BACKEND_DIR / ".env")
+
+def _explicit_env_file() -> Path | None:
+    value = os.environ.get("READER_ENV_FILE", "").strip()
+    if not value:
+        return None
+    return Path(value).expanduser().resolve()
 
 
 def _data_dir() -> Path:
@@ -25,14 +34,46 @@ def _data_dir() -> Path:
     return BACKEND_DIR / "data"
 
 
+def load_env_files() -> None:
+    """Load configured .env files without overriding process environment values.
+
+    Precedence: process environment > READER_ENV_FILE > <DATA_DIR>/.env > backend/.env.
+    """
+
+    explicit = _explicit_env_file()
+    if explicit is not None and explicit.is_file():
+        load_dotenv(explicit, override=False)
+
+    # If READER_DATA_DIR is already known, let <DATA_DIR>/.env win over repo defaults.
+    if os.environ.get("READER_DATA_DIR", "").strip():
+        data_env = _data_dir() / ".env"
+        if data_env.is_file():
+            load_dotenv(data_env, override=False)
+
+    # Repository defaults for both API and Worker processes.
+    load_dotenv(BACKEND_DIR / ".env", override=False)
+
+    # If backend/.env set READER_DATA_DIR, pick up any <DATA_DIR>/.env too.
+    data_env = _data_dir() / ".env"
+    if data_env.is_file():
+        load_dotenv(data_env, override=False)
+
+
+def active_env_path() -> Path:
+    """The primary .env file that applies to this process (for diagnostics)."""
+
+    explicit = _explicit_env_file()
+    if explicit is not None:
+        return explicit
+    data_env = DATA_DIR / ".env"
+    if data_env.is_file():
+        return data_env
+    return BACKEND_DIR / ".env"
+
+
+load_env_files()
+
 DATA_DIR = _data_dir()
-
-# A packaged build keeps its configuration next to its data rather than in the
-# read-only bundle; values there override backend/.env for both processes.
-_data_env = DATA_DIR / ".env"
-if _data_env.is_file():
-    load_dotenv(_data_env, override=True)
-
 DOCS_DIR = DATA_DIR / "docs"
 DB_PATH = DATA_DIR / "app.db"
 LANCEDB_DIR = DATA_DIR / "lancedb"

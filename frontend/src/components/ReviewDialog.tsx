@@ -172,7 +172,7 @@ export function ReviewDialog({
   const [error, setError] = useState<string | null>(null)
   const [ankiStatus, setAnkiStatus] = useState<AnkiBridgeStatus | null>(null)
   const [ankiLoading, setAnkiLoading] = useState(false)
-  const [ankiDeckName, setAnkiDeckName] = useState('ReCite')
+  const [ankiDeckName, setAnkiDeckName] = useState('')
   const [ankiPushing, setAnkiPushing] = useState(false)
   const [ankiResult, setAnkiResult] = useState<AnkiPushResult | null>(null)
   const [ankiError, setAnkiError] = useState<string | null>(null)
@@ -1077,9 +1077,11 @@ export function ReviewDialog({
             <span className="ml-auto text-[10.5px] text-[#6F6F6A]">
               {examDays === null
                 ? `目标保留率 ${Math.round((deck?.desired_retention ?? 0.85) * 100)}%`
-                : examDays >= 0
-                  ? `距考试 ${examDays} 天 · 保留率 90% · 间隔上限 ${Math.max(1, Math.floor(examDays / 2))} 天`
-                  : '考期已过'}
+                : examDays < 0
+                  ? '考期已过'
+                  : examDays <= 30
+                    ? `距考试 ${examDays} 天 · 保留率 90% · 间隔上限 ${Math.max(1, Math.floor(examDays / 2))} 天`
+                    : `距考试 ${examDays} 天 · 目标保留率 ${Math.round((deck?.desired_retention ?? 0.85) * 100)}%（考前 30 天内提至 90%）`}
             </span>
           </div>
         </div>

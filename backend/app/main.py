@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from . import (
+    __version__,
     ankiconnect,
     annotations,
     boards,
@@ -43,6 +44,7 @@ from . import (
     embeddings,
     export,
     handlers,
+    index,
     jobs,
     obsidian,
     parsers,
@@ -112,8 +114,25 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "object-src 'none'",
         "base-uri 'self'",
         "form-action 'none'",
+        "frame-ancestors 'none'",
     ]
 )
+
+_HTML_SECURITY_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Frame-Options": "DENY",
+}
+_TRUSTED_ORIGIN_HOSTS = {"127.0.0.1", "localhost", "::1", "tauri.localhost"}
+
+
+def _is_trusted_origin(origin: str) -> bool:
+    parsed = urlparse(origin.strip())
+    if parsed.scheme not in {"http", "https", "tauri"}:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    return (parsed.hostname or "").lower() in _TRUSTED_ORIGIN_HOSTS
 
 
 @asynccontextmanager
@@ -134,15 +153,27 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="ReCite",
     description="Source-linked reader with a persistent job queue and hybrid retrieval.",
-    version="0.2.0",
+    version=__version__,
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def _guard_local_api_origin(request: Request, call_next):
+    # Block cross-site browser requests (including simple form/bodyless POSTs)
+    # from remote origins while allowing same-origin loopback, dev Vite and Tauri.
+    if request.url.path.startswith("/api/"):
+        origin = request.headers.get("origin")
+        if origin and not _is_trusted_origin(origin):
+            return JSONResponse(status_code=403, content={"detail": "拒绝来自非本机源的 API 请求。"})
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -150,8 +181,19 @@ app.add_middleware(
 def _queue_missing_indexes() -> None:
     """Documents with chunks that no search index knows about yet."""
 
+    search_index = index.current()
     for document in store.list_documents():
-        if document["status"] == "ready" and document["chunk_count"] > 0 and document["index_state"] == "none":
+        if document["status"] != "ready" or document["chunk_count"] <= 0:
+            continue
+        if document["index_state"] == "none":
+            handlers.enqueue_index(document["id"])
+            continue
+        try:
+            indexed = search_index.has_document(document["id"])
+        except Exception:
+            indexed = False
+        if not indexed:
+            store.update_document(document["id"], index_state="none")
             handlers.enqueue_index(document["id"])
 
 
@@ -882,7 +924,7 @@ async def set_zotero_auto_import(body: ZoteroAutoImportRequest) -> dict[str, Any
     """Switch auto-import on (needs Zotero running for its baseline) or off."""
 
     if not body.enabled:
-        return zotero_sync.disable()
+        return await zotero_sync.disable()
     try:
         return await zotero_sync.enable()
     except zotero.ZoteroUnavailable as exc:
@@ -1485,7 +1527,7 @@ async def serve_frontend(path: str):
             requested.relative_to(FRONTEND_DIST.resolve())
         except ValueError:
             raise HTTPException(status_code=404, detail="Not found") from None
-        if requested.is_file():
+        if requested.is_file() and requested != index.resolve():
             return FileResponse(requested)
 
-    return FileResponse(index, headers={"Cache-Control": "no-cache", "Content-Security-Policy": CONTENT_SECURITY_POLICY})
+    return FileResponse(index, headers=_HTML_SECURITY_HEADERS)

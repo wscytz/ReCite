@@ -77,6 +77,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
+  const knownDocumentIdsRef = useRef<Set<string>>(new Set())
   // A deep link (?doc=&chunk=&page=) is read once at start and consumed as
   // soon as the library has loaded, so a reload does not jump again.
   const pendingLink = useRef<ReaderLink | null>(parseReaderLink(window.location.search))
@@ -93,6 +94,7 @@ export default function App() {
           return
         }
         setDocuments(availableDocuments)
+        knownDocumentIdsRef.current = new Set(availableDocuments.map((document) => document.id))
         if (availableDocuments.length > 0) {
           const lastDocumentId = loadLastDocumentId()
           const linkedDocumentId = pendingLink.current?.docId
@@ -102,7 +104,11 @@ export default function App() {
             availableDocuments[0]
           setActiveDocumentId(initialDocument.id)
           setSelectedDocumentIds(
-            new Set(availableDocuments.map((document) => document.id)),
+            new Set(
+              availableDocuments
+                .filter((document) => document.status !== 'failed')
+                .map((document) => document.id),
+            ),
           )
           saveLastDocumentId(initialDocument.id)
         }
@@ -136,19 +142,26 @@ export default function App() {
         if (cancelled) {
           return
         }
+        const byId = new Map(availableDocuments.map((document) => [document.id, document]))
+        const previouslyKnown = knownDocumentIdsRef.current
+        const newlyAdded = availableDocuments.filter(
+          (document) => !previouslyKnown.has(document.id) && document.status !== 'failed',
+        )
+        knownDocumentIdsRef.current = new Set(availableDocuments.map((document) => document.id))
+
         setDocuments(availableDocuments)
         setWorkerAlive(status.worker_alive)
         setSelectedDocumentIds((current) => {
           const next = new Set(
-            [...current].filter((id) => availableDocuments.some((document) => document.id === id)),
+            [...current].filter((id) => {
+              const doc = byId.get(id)
+              return doc !== undefined && doc.status !== 'failed'
+            }),
           )
-          // Newly imported documents start selected, as on first load.
-          if (next.size === 0) {
-            for (const document of availableDocuments) {
-              if (document.status === 'ready') {
-                next.add(document.id)
-              }
-            }
+          // Only genuinely newly appeared documents start selected; never
+          // override a user's deliberate empty selection.
+          for (const document of newlyAdded) {
+            next.add(document.id)
           }
           return next
         })
@@ -221,6 +234,7 @@ export default function App() {
     setBusy(true)
     try {
       const meta = await uploadDocument(file, kind)
+      knownDocumentIdsRef.current.add(meta.id)
       setDocuments((current) => [
         meta,
         ...current.filter((document) => document.id !== meta.id),
@@ -270,6 +284,7 @@ export default function App() {
 
   const handleZoteroImported = useCallback(
     (meta: DocumentMeta, alreadyImported: boolean) => {
+      knownDocumentIdsRef.current.add(meta.id)
       setDocuments((current) => [
         meta,
         ...current.filter((document) => document.id !== meta.id),
@@ -293,6 +308,9 @@ export default function App() {
   const handleAutoImported = useCallback((arrived: DocumentMeta[]) => {
     // Brought in by the Zotero auto-import: add them to the library without
     // pulling the reader away from what it is showing.
+    for (const document of arrived) {
+      knownDocumentIdsRef.current.add(document.id)
+    }
     setDocuments((current) => [
       ...arrived.filter((document) => !current.some((entry) => entry.id === document.id)),
       ...current,
@@ -399,22 +417,22 @@ export default function App() {
     setBoardOpen(true)
   }, [])
 
-  const handleDeleteDocument = useCallback(    async (docId: string) => {
-      try {
-        await deleteDocument(docId)
-        setDocuments((current) => current.filter((document) => document.id !== docId))
-        setSelectedDocumentIds((current) => {
-          const next = new Set(current)
-          next.delete(docId)
-          return next
-        })
-        setActiveDocumentId((current) => (current === docId ? null : current))
-      } catch (error) {
-        setNotice(error instanceof Error && error.message ? error.message : '删除失败，请重试。')
-      }
-    },
-    [],
-  )
+  const handleDeleteDocument = useCallback(async (docId: string) => {
+    try {
+      await deleteDocument(docId)
+      knownDocumentIdsRef.current.delete(docId)
+      setDocuments((current) => current.filter((document) => document.id !== docId))
+      setSelectedDocumentIds((current) => {
+        const next = new Set(current)
+        next.delete(docId)
+        return next
+      })
+      setHighlight((current) => (current?.chunk.doc_id === docId ? null : current))
+      setActiveDocumentId((current) => (current === docId ? null : current))
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? error.message : '删除失败，请重试。')
+    }
+  }, [])
 
   const handleReparseDocument = useCallback(async (docId: string) => {
     try {

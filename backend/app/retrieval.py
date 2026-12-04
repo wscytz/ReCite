@@ -40,14 +40,20 @@ async def retrieve_top_chunks(
     top_k: int = TOP_K,
     *,
     require_match: bool = False,
+    local_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Rank chunks across the selected documents for one question."""
+    """Rank chunks across the selected documents for one question.
+
+    ``local_only=True`` guarantees zero model or network calls (used by MCP):
+    it skips query embeddings and external reranking while keeping local
+    LanceDB ICU full-text search and the in-memory BM25 fallback.
+    """
 
     normalized_ids = _normalize_doc_ids(doc_ids)
     if not normalized_ids:
         return []
 
-    rerank_config = rerank.settings()
+    rerank_config = None if local_only else rerank.settings()
     # A reranker needs a wider net than the final answer: recall first, then
     # precision. Without one, ask the index for exactly what the prompt needs.
     candidate_k = min(RERANK_CANDIDATES, max(top_k * 5, top_k)) if rerank_config is not None else top_k
@@ -55,7 +61,11 @@ async def retrieve_top_chunks(
     documents = [store.load_document(doc_id) for doc_id in normalized_ids]
     found: list[dict[str, Any]] | None = None
     try:
-        found = await _from_index(documents, question, candidate_k)
+        found = (
+            await _from_index(documents, question, candidate_k, local_only=True)
+            if local_only
+            else await _from_index(documents, question, candidate_k)
+        )
     except Exception as exc:  # the index is a cache; never let it break a question
         logger.warning("Search index unavailable, falling back to BM25: %s", exc.__class__.__name__)
 
@@ -104,26 +114,39 @@ async def _from_index(
     documents: list[dict[str, Any]],
     question: str,
     top_k: int,
+    *,
+    local_only: bool = False,
 ) -> list[dict[str, Any]] | None:
     doc_ids = [document["id"] for document in documents]
 
     # Vectors only help when every selected document has them; a mix would
     # rank embedded documents unfairly against non-embedded ones.
     query_vector: list[float] | None = None
-    config = embeddings.embedding_config()
-    if config and documents and all(_is_embedded(document) for document in documents):
-        query_vector = (await embeddings.embed_texts(config, [question]))[0]
+    if not local_only:
+        config = embeddings.embedding_config()
+        if config and documents and all(_is_embedded(document) for document in documents):
+            query_vector = (await embeddings.embed_texts(config, [question]))[0]
 
+    search_index = index.current()
     ranked_ids = await asyncio.to_thread(
-        index.current().search,
+        search_index.search,
         question,
         doc_ids,
         top_k=top_k,
         query_vector=query_vector,
     )
-    if not ranked_ids and any(document["index_state"] == "none" for document in documents):
-        # Indexed nowhere yet (e.g. right after a legacy import).
-        return None
+    if not ranked_ids:
+        if any(document["index_state"] == "none" for document in documents):
+            # Indexed nowhere yet (e.g. right after a legacy import).
+            return None
+        # A restored backup or interrupted index job can leave index_state set
+        # while the LanceDB table has no rows for that document.
+        if any(
+            int(document.get("chunk_count") or 0) > 0
+            and not await asyncio.to_thread(search_index.has_document, document["id"])
+            for document in documents
+        ):
+            return None
 
     by_id = store.load_chunks_by_ids(ranked_ids)
     return [by_id[chunk_id] for chunk_id in ranked_ids if chunk_id in by_id]

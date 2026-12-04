@@ -203,6 +203,8 @@ function MermaidDiagram({ source, settings }: { source: string; settings: ApiSet
 }
 
 const transformer = new Transformer()
+// Never render raw model HTML directly inside the main-origin SVG foreignObject.
+transformer.md.set({ html: false })
 
 function MarkmapDiagram({ source }: { source: string; settings: ApiSettings }) {
   const svgRef = useRef<SVGSVGElement>(null)

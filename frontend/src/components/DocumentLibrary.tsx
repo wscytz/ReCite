@@ -36,7 +36,7 @@ export function DocumentLibrary({
   const activeMeta = MATERIAL_META[activeDocument.kind] ?? MATERIAL_META.textbook
   const selectedCount = documents.reduce(
     (count, document) =>
-      count + (selectedDocumentIds.has(document.id) ? 1 : 0),
+      count + (selectedDocumentIds.has(document.id) && document.status !== 'failed' ? 1 : 0),
     0,
   )
 

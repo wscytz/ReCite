@@ -175,8 +175,18 @@ def build_document_markdown(
                 entries += [line for line in note_lines[1:]]
                 entries.append("")
             if tags:
+                escaped_tags = [
+                    markdown_text(
+                        (tag if tag.startswith("#") else f"#{tag}")
+                        .replace("\r\n", " ")
+                        .replace("\r", " ")
+                        .replace("\n", " ")
+                        .strip()
+                    )
+                    for tag in tags
+                ]
                 entries += [
-                    "标签：" + " ".join(tag if tag.startswith("#") else f"#{tag}" for tag in tags),
+                    "标签：" + " ".join(tag for tag in escaped_tags if tag),
                     "",
                 ]
             link = _reader_url(doc_id, page=page)
@@ -192,7 +202,10 @@ def build_document_markdown(
             meta: list[str] = [STATUS_LABELS.get(str(card.get("status") or ""), "卡片")]
             deck_name = deck_names.get(str(card.get("deck_id") or ""))
             if deck_name:
-                meta.append(f"牌组：{deck_name}")
+                safe_deck = markdown_text(
+                    deck_name.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
+                )
+                meta.append(f"牌组：{safe_deck}")
             source = card.get("source") if isinstance(card.get("source"), dict) else {}
             if isinstance(source.get("page"), int) and source["page"] >= 1:
                 meta.append(f"来源：第 {source['page']} 页")
@@ -259,6 +272,8 @@ def export_document(doc_id: str) -> dict[str, Any]:
     ``DocumentNotFound`` for an unknown document.
     """
 
+    if not store.is_valid_doc_id(doc_id):
+        raise store.DocumentNotFound(doc_id)
     cfg = settings()
     document = store.load_document(doc_id)
     document_annotations = store.list_annotations(doc_id)
