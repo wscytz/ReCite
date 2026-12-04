@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 
 MATERIAL_KINDS = frozenset({"textbook", "reference"})
 DEFAULT_MATERIAL_KIND = "textbook"
-FORMATS = ("pdf", "epub")
-SOURCE_FILENAMES = {"pdf": "source.pdf", "epub": "source.epub"}
+FORMATS = ("pdf", "epub", "md")
+SOURCE_FILENAMES = {"pdf": "source.pdf", "epub": "source.epub", "md": "source.md"}
 
 STATUSES = ("queued", "parsing", "indexing", "ready", "failed")
 INDEX_STATES = ("none", "fts", "vector")
@@ -114,7 +114,14 @@ def detect_format(filename: str, data: bytes) -> str:
         return "pdf"
     if head.startswith(b"PK\x03\x04") and _looks_like_epub(data):
         return "epub"
-    raise DocumentFormatError("仅支持带文字层的 PDF 或 EPUB 文件。")
+    lower = filename.strip().lower()
+    if lower.endswith((".md", ".markdown")) and b"\x00" not in data:
+        try:
+            data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise DocumentFormatError("Markdown 文件必须是 UTF-8 编码。") from exc
+        return "md"
+    raise DocumentFormatError("仅支持带文字层的 PDF、EPUB 或 Markdown（.md）文件。")
 
 
 def _looks_like_epub(data: bytes) -> bool:

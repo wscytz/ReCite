@@ -15,15 +15,17 @@ from typing import Any
 
 PDF_FRAGMENT_CONFORMS_TO = "http://tools.ietf.org/rfc/rfc3778"
 EPUB_CFI_CONFORMS_TO = "http://www.idpf.org/epub/linking/cfi/epub-cfi.html"
+MD_SECTION_CONFORMS_TO = "urn:recite:markdown-section"
 ANNOTATION_CONTEXT = "http://www.w3.org/ns/anno.jsonld"
 
 QUOTE_MAX_CHARS = 80
 CONTEXT_CHARS = 32
 
 MOTIVATIONS = frozenset({"highlighting", "commenting", "note-taking", "bookmarking"})
-MAX_NOTE_CHARS = 4_000
+MAX_NOTE_CHARS = 8_000
 
 _PAGE_FRAGMENT_RE = re.compile(r"^page=(\d+)$")
+_MD_FRAGMENT_RE = re.compile(r"^section=(\d+)(?:;line=(\d+)-(\d+))?$")
 _CFI_RE = re.compile(r"^epubcfi\([0-9A-Za-z,:;!@/\[\]\-_.~%'()*]+\)$")
 _WHITESPACE_RE = re.compile(r"\s+")
 _SVG_RECTS_RE = re.compile(
@@ -79,11 +81,27 @@ def epub_selectors(cfi: str) -> list[dict[str, Any]]:
     ]
 
 
+def markdown_selectors(
+    section: int,
+    line_start: int | None = None,
+    line_end: int | None = None,
+) -> list[dict[str, Any]]:
+    sec = max(1, int(section))
+    if line_start is not None and line_end is not None and 1 <= line_start <= line_end:
+        value = f"section={sec};line={line_start}-{line_end}"
+    else:
+        value = f"section={sec}"
+    return [
+        {"type": "FragmentSelector", "conformsTo": MD_SECTION_CONFORMS_TO, "value": value}
+    ]
+
+
 def page_from_selectors(selectors: list[dict[str, Any]]) -> int | None:
     for selector in selectors:
         if selector.get("type") != "FragmentSelector":
             continue
-        match = _PAGE_FRAGMENT_RE.fullmatch(str(selector.get("value", "")))
+        raw = str(selector.get("value", ""))
+        match = _PAGE_FRAGMENT_RE.fullmatch(raw) or _MD_FRAGMENT_RE.fullmatch(raw)
         if match:
             return int(match.group(1))
     return None
@@ -166,6 +184,22 @@ def normalize_annotation(
             has_fragment = True
             cleaned.append(
                 {"type": "FragmentSelector", "conformsTo": EPUB_CFI_CONFORMS_TO, "value": value}
+            )
+
+        elif kind == "FragmentSelector" and doc_format == "md":
+            match = _MD_FRAGMENT_RE.fullmatch(value)
+            if not match or int(match.group(1)) < 1:
+                raise ValueError("Markdown 定位必须是 section=N 或 section=N;line=S-E。")
+            sec = int(match.group(1))
+            if page_count and sec > page_count:
+                raise ValueError("标注小节超出资料范围。")
+            if match.group(2) is not None and match.group(3) is not None:
+                l_start, l_end = int(match.group(2)), int(match.group(3))
+                if l_start < 1 or l_end < l_start:
+                    raise ValueError("Markdown 行号范围无效。")
+            has_fragment = True
+            cleaned.append(
+                {"type": "FragmentSelector", "conformsTo": MD_SECTION_CONFORMS_TO, "value": value}
             )
 
         elif kind == "SVGSelector" and doc_format == "pdf":

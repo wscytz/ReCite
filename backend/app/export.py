@@ -488,10 +488,11 @@ def _annotation_block(
     tags = [str(item["value"]).strip() for item in bodies if item.get("purpose") == "tagging"]
 
     motivation = str(annotation.get("motivation") or "highlighting")
+    unit = "节" if document.get("format") == "md" else "页"
     header = " · ".join(
         part
         for part in (
-            f"**第 {page} 页**" if page else "",
+            f"**第 {page} {unit}**" if page else "",
             MOTIVATION_LABELS.get(motivation, motivation),
             _inline_markdown(_local_time(annotation.get("created"))),
         )

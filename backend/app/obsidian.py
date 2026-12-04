@@ -164,7 +164,8 @@ def build_document_markdown(
         for annotation in annotations:
             page, quote, notes, tags = _annotation_parts(annotation)
             motivation = str(annotation.get("motivation") or "highlighting")
-            label = f"第 {page} 页" if page else "位置"
+            unit = "节" if document.get("format") == "md" else "页"
+            label = f"第 {page} {unit}" if page else "位置"
             entries += [f"### {label} · {MOTIVATION_LABELS.get(motivation, motivation)}", ""]
             if quote:
                 entries += quote_block(quote)

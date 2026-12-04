@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 SCANNED_PDF_HINT = "没有提取到可检索的文字。扫描版 PDF 请先用 tools/ocr 生成文字层后重新上传。"
 EMPTY_EPUB_HINT = "EPUB 中没有可提取的文字章节。"
+EMPTY_MD_HINT = "Markdown 文件中没有可提取的正文内容。"
 
 # Parsing an intact file rarely succeeds on a second try; talking to an
 # embedding provider or writing the index can.
@@ -107,9 +108,14 @@ def handle_parse(job: Job, report) -> None:
         store.update_document_pages(doc_id, total_pages)
 
     if store.load_document(doc_id)["chunk_count"] == 0:
-        raise JobFailed(
-            EMPTY_EPUB_HINT if document["format"] == "epub" else SCANNED_PDF_HINT, retryable=False
+        hint = (
+            EMPTY_EPUB_HINT
+            if document["format"] == "epub"
+            else EMPTY_MD_HINT
+            if document["format"] == "md"
+            else SCANNED_PDF_HINT
         )
+        raise JobFailed(hint, retryable=False)
 
     describe = parsers.describe(document["format"])
     if describe is not None:

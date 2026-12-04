@@ -112,3 +112,27 @@ class AnkiPushRequest(BaseModel):
     deck_id: str | None = Field(default=None, max_length=64)
     card_ids: list[str] | None = Field(default=None, max_length=500)
 
+
+class MarkdownCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    content: str = Field(min_length=1, max_length=5_000_000)
+    kind: Literal["textbook", "reference"] = "reference"
+    source_doc_ids: list[str] = Field(default_factory=list, max_length=50)
+    origin: Literal["ai_note", "manual"] = "ai_note"
+
+
+class ExplainRequest(BaseModel):
+    doc_id: str = Field(min_length=1, max_length=64)
+    section: int = Field(default=1, ge=1, le=50_000)
+    quote: str = Field(min_length=1, max_length=6_000)
+    section_text: str = Field(default="", max_length=8_000)
+    heading: str = Field(default="", max_length=300)
+    mode: Literal["hint", "expand", "verify"] = "expand"
+    user_note: str = Field(default="", max_length=2_000)
+    compare_doc_ids: list[str] = Field(default_factory=list, max_length=100)
+
+    api_key: str | None = Field(default=None, max_length=8192)
+    base_url: str | None = Field(default=None, max_length=2048)
+    model: str | None = Field(default=None, max_length=256)
+
+
