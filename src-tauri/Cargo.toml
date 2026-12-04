@@ -1,6 +1,6 @@
 [package]
 name = "recite-desktop"
-version = "0.4.3"
+version = "0.4.4"
 description = "ReCite desktop shell"
 authors = ["wscytz"]
 license = "Apache-2.0"
