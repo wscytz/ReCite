@@ -49,6 +49,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
         "ANKI_NOTE_TYPE",
         "READER_URL",
         "OBSIDIAN_EXPORT_DIR",
+        "READER_SHUTDOWN_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     db.reset_migration_cache()

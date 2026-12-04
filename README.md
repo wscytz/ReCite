@@ -280,6 +280,28 @@ justasimple-reader/
 └── tools/ocr/                  # 可选：扫描版 PDF → 不可见文字层
 ```
 
+## 桌面应用（可选）
+
+macOS 上可以打成独立窗口的应用，不再依赖浏览器标签页：
+
+```bash
+./desktop.sh dev     # 调试壳：直接使用仓库的 backend/.venv 与 backend/data
+./desktop.sh build   # 构建 .app / .dmg（会先构建前端、暂存运行时）
+```
+
+产物在 `src-tauri/target/release/bundle/macos/`。桌面壳只做三件事：首次启动在应用数据目录准备运行环境、拉起本地 API 与 Worker、退出时优雅停掉它们；PDF/EPUB 仍由 FastAPI 提供页面，壳内加载 `http://127.0.0.1:8000`。
+
+- 安装包不包含 Python、Docling 或 PaddleOCR，只带后端源码、`uv` 二进制和构建好的前端；首次启动执行一次 `uv sync --frozen`（需要联网，之后走 uv 缓存）。
+- 应用数据目录（macOS `~/Library/Application Support/ReCite/`，Windows `%APPDATA%\ReCite\`）：
+  - `data/`：资料库（`app.db`、`docs/`、`lancedb/`）；
+  - `runtime/venv/`：uv 管理的 Python 环境；
+  - `logs/`：`api.log`、`worker.log`、`runtime.log`；
+  - `.env`：模型与桥接配置（首次启动会生成注释模板）。
+- 迁移现有资料：退出应用，把仓库 `backend/data/` 的内容复制到上述 `data/` 目录。
+- 退出时壳会调用带一次性令牌的 `/api/internal/shutdown`，等待 API 停止后再结束 Worker；端口固定 8000。
+- 构建产物未签名；macOS 首次打开可右键「打开」，Windows 会经过 SmartScreen 提示。
+- Windows 构建需要在本机安装 Rust、Node 与 uv，然后在仓库根目录执行同样的 `./desktop.sh build`（Git Bash 可用）。
+
 ## 环境要求
 
 - macOS / Linux（Windows 建议 WSL）；Node.js 24。

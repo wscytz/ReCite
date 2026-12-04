@@ -37,7 +37,6 @@ frontend/.vite/
 *.tsbuildinfo
 frontend/coverage/
 
-# Local tool settings
 
 # Optional OCR tool generated sidecars
 *.ocr.json
