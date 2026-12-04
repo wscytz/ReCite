@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   BookMarked,
@@ -12,9 +12,12 @@ import {
 } from 'lucide-react'
 import {
   ApiError,
+  checkZoteroAutoImport,
   fetchIntegrationsStatus,
+  fetchZoteroAutoImport,
   importZoteroItem,
   listZoteroItems,
+  setZoteroAutoImport,
 } from '../lib/api'
 import { filterZoteroItems, zoteroOpenPdfUrl } from '../lib/integrations'
 import { MATERIAL_KIND_OPTIONS, MATERIAL_META } from '../lib/material'
@@ -22,6 +25,7 @@ import type {
   DocumentMeta,
   MaterialKind,
   ZoteroAttachmentItem,
+  ZoteroAutoImportStatus,
   ZoteroBridgeStatus,
 } from '../types'
 
@@ -29,13 +33,31 @@ interface ZoteroDialogProps {
   open: boolean
   onClose: () => void
   onImported: (document: DocumentMeta, alreadyImported: boolean) => void
+  /** Documents the automatic check brought in; the reader stays where it is. */
+  onAutoImported: (documents: DocumentMeta[]) => void
   onOpenDocument: (docId: string) => void
+}
+
+function formatClock(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
+function zoteroPort(apiBase: string): string {
+  try {
+    return new URL(apiBase).port || '23119'
+  } catch {
+    return '23119'
+  }
 }
 
 export function ZoteroDialog({
   open,
   onClose,
   onImported,
+  onAutoImported,
   onOpenDocument,
 }: ZoteroDialogProps) {
   const [status, setStatus] = useState<ZoteroBridgeStatus | null>(null)
@@ -46,6 +68,10 @@ export function ZoteroDialog({
   const [loading, setLoading] = useState(false)
   const [importingKey, setImportingKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [autoImport, setAutoImport] = useState<ZoteroAutoImportStatus | null>(null)
+  const autoImportRef = useRef<ZoteroAutoImportStatus | null>(null)
+  const [autoImportBusy, setAutoImportBusy] = useState(false)
+  const [autoImportMessage, setAutoImportMessage] = useState<string | null>(null)
 
   const refresh = useCallback(async (search = '') => {
     setLoading(true)
@@ -127,6 +153,107 @@ export function ZoteroDialog({
     }
   }
 
+  const appliedQueryRef = useRef(appliedQuery)
+  appliedQueryRef.current = appliedQuery
+
+  const refreshAutoImport = useCallback(async () => {
+    try {
+      const next = await fetchZoteroAutoImport()
+      // The background check imports without this dialog knowing; when it did,
+      // the list needs the new attachments.
+      if (
+        autoImportRef.current &&
+        autoImportRef.current.auto_imported_count !== next.auto_imported_count
+      ) {
+        void refresh(appliedQueryRef.current)
+      }
+      autoImportRef.current = next
+      setAutoImport(next)
+    } catch {
+      // The switch stays off and usable; the server explains if it is asked.
+    }
+  }, [refresh])
+
+  useEffect(() => {
+    if (open) {
+      setAutoImportMessage(null)
+      void refreshAutoImport()
+    }
+  }, [open, refreshAutoImport])
+
+  // While open with auto-import on, follow what the background check does.
+  useEffect(() => {
+    if (!open || autoImport?.enabled !== true) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      void refreshAutoImport()
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [open, autoImport?.enabled, refreshAutoImport])
+
+  const autoImportOn = autoImport?.enabled === true
+
+  const toggleAutoImport = async () => {
+    if (autoImportBusy) {
+      return
+    }
+    const next = !autoImportOn
+    setAutoImportBusy(true)
+    setError(null)
+    setAutoImportMessage(null)
+    try {
+      const nextStatus = await setZoteroAutoImport(next)
+      setAutoImport(nextStatus)
+      setAutoImportMessage(
+        next
+          ? `已开启：库里现有的 ${nextStatus.known_count} 个附件记为已知，之后新保存的 PDF / EPUB 会自动导入。`
+          : '已关闭自动导入；已经导入的资料会保留。',
+      )
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError || caught instanceof Error
+          ? caught.message
+          : '无法更改自动导入设置。',
+      )
+    } finally {
+      setAutoImportBusy(false)
+    }
+  }
+
+  const runAutoImportCheck = async () => {
+    if (autoImportBusy) {
+      return
+    }
+    setAutoImportBusy(true)
+    setError(null)
+    setAutoImportMessage(null)
+    try {
+      const result = await checkZoteroAutoImport()
+      setAutoImport(result.status)
+      if (result.imported.length > 0) {
+        onAutoImported(result.imported)
+        setAutoImportMessage(
+          `本次导入 ${result.imported.length} 篇：${result.imported
+            .map((document) => `《${document.name}》`)
+            .join('、')}`,
+        )
+        // The list has not seen these attachments yet; rescan so they show as imported.
+        void refresh(query)
+      } else if (!result.status.last_error) {
+        setAutoImportMessage('已检查，没有新保存的文献。')
+      }
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError || caught instanceof Error
+          ? caught.message
+          : '检查新文献失败。',
+      )
+    } finally {
+      setAutoImportBusy(false)
+    }
+  }
+
   if (!open) {
     return null
   }
@@ -160,7 +287,7 @@ export function ZoteroDialog({
                     : 'bg-[#F3F3EF] text-[#6F6F6A]'
                 }`}
               >
-                {status.available ? '已连接 23119' : '未连接'}
+                {status.available ? `已连接 ${zoteroPort(status.api_base)}` : '未连接'}
               </span>
             ) : null}
           </div>
@@ -241,6 +368,94 @@ export function ZoteroDialog({
             </div>
           </div>
         </div>
+        <section
+          aria-label="自动导入新保存的文献"
+          className="border-b border-line bg-[#F6F8F4] px-4 py-2.5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-medium text-ink">自动导入新保存的文献</p>
+              <p className="mt-0.5 text-[11.5px] leading-[18px] text-muted">
+                只处理开启之后存入 Zotero 的 PDF / EPUB；现有文献不会被动，Zotero 文件保持只读。
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {autoImportOn ? (
+                <button
+                  type="button"
+                  onClick={() => void runAutoImportCheck()}
+                  disabled={autoImportBusy}
+                  className="inline-flex h-6 items-center rounded-md border border-line bg-white px-2 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F5F5F2] hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  立即检查
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoImportOn}
+                aria-label="自动导入新保存的 Zotero 文献"
+                title={
+                  status && !status.available && !autoImportOn
+                    ? '需要 Zotero 正在运行才能开启'
+                    : undefined
+                }
+                disabled={
+                  autoImportBusy || Boolean(status && !status.available && !autoImportOn)
+                }
+                onClick={() => void toggleAutoImport()}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  autoImportOn
+                    ? 'border-[#2F6B43] bg-[#2F6B43]'
+                    : 'border-[#CFCFCB] bg-[#E4E4DF]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                    autoImportOn ? 'translate-x-[17px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {autoImportOn && autoImport ? (
+            <p className="mt-1.5 text-[11.5px] leading-[18px] text-muted">
+              已自动导入 {autoImport.auto_imported_count} 篇 · 已知 {autoImport.known_count} 个附件
+              {autoImport.checked_at ? ` · 上次检查 ${formatClock(autoImport.checked_at)}` : ''}
+            </p>
+          ) : null}
+
+          {autoImportOn && autoImport?.last_error ? (
+            <p className="mt-1 text-[11.5px] leading-[18px] text-[#8A5B18]">
+              上次检查：{autoImport.last_error}
+            </p>
+          ) : null}
+
+          {autoImportMessage ? (
+            <p role="status" className="mt-1 text-[11.5px] leading-[18px] text-[#2F6B43]">
+              {autoImportMessage}
+            </p>
+          ) : null}
+
+          {autoImportOn && autoImport && autoImport.errors.length > 0 ? (
+            <details className="mt-1 text-[11.5px] leading-[18px] text-[#983434]">
+              <summary className="cursor-pointer select-none">
+                {autoImport.errors.length} 篇未能自动导入（可在下方列表手动导入）
+              </summary>
+              <ul className="mt-1 space-y-0.5">
+                {autoImport.errors.slice(0, 5).map((entry) => (
+                  <li key={entry.attachment_key} className="break-words">
+                    {items.find((item) => item.attachment_key === entry.attachment_key)?.title ??
+                      entry.attachment_key}
+                    ：{entry.error}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </section>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {error ? (

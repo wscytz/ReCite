@@ -34,6 +34,7 @@ MAX_IMPORT_BYTES = 60 * 1024 * 1024
 
 _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "host.docker.internal"})
 _ITEM_KEY_RE = re.compile(r"^[A-Za-z0-9]{8}$")
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 _PDF_TYPES = frozenset({"application/pdf"})
 _EPUB_TYPES = frozenset({"application/epub+zip"})
 # Both are stored copies under storage/<attachmentKey>/: imported_file is a
@@ -386,6 +387,134 @@ async def _fetch_parent_titles(
     return titles
 
 
+def _sort_key(value: Any) -> str | None:
+    """Zotero writes ``YYYY-MM-DD HH:MM:SS`` in UTC, which sorts as text."""
+
+    text = str(value or "").strip()
+    return text[:19] if _DATE_RE.fullmatch(text[:19]) else None
+
+
+async def _attachment_pages(
+    client: httpx.AsyncClient,
+    cfg: ZoteroConfig,
+    *,
+    query: str = "",
+    since: str | None = None,
+):
+    """Yield ``(entries, predates_cutoff)`` pages, most recently modified first.
+
+    ``entries`` are ``(attachment_data, format)`` pairs. The local API ignores
+    ``itemType=attachment``, so every item is fetched and filtered here.
+
+    ``predates_cutoff`` is True only when every item on the page is dated,
+    all are older than ``since`` (a ``_sort_key`` stamp), and the pages read so
+    far really were ordered newest first. Later pages cannot then contain
+    anything added at or after ``since``. It is False whenever that cannot be
+    proven, so a caller may stop early only on True.
+    """
+    params: dict[str, Any] = {
+        "sort": "dateModified",
+        "direction": "desc",
+        "limit": _SCAN_PAGE,
+    }
+    if query:
+        params["q"] = query
+    ordered = True
+    oldest_so_far: str | None = None
+    start = 0
+    while start < _MAX_SCAN_ITEMS:
+        response = await client.get(
+            f"{cfg.api_base}/api/users/0/items",
+            params={**params, "start": start},
+            headers=_request_headers(cfg.api_base),
+        )
+        response.raise_for_status()
+        batch = response.json()
+        if not isinstance(batch, list) or not batch:
+            return
+
+        entries: list[tuple[dict[str, Any], str]] = []
+        dates_on_page: list[str | None] = []
+        for entry in batch:
+            if not isinstance(entry, dict):
+                continue
+            data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+            dates_on_page.append(_sort_key(data.get("dateModified")))
+            if str(data.get("itemType") or "") != "attachment":
+                continue
+            link_mode = str(data.get("linkMode") or "").strip()
+            if link_mode not in _STORED_LINK_MODES and link_mode != "linked_file":
+                continue
+            fmt = detect_attachment_format(data)
+            if fmt is None:
+                continue
+            key = str(entry.get("key") or data.get("key") or "").strip()
+            if not is_valid_item_key(key):
+                continue
+            normalized = dict(data)
+            normalized["key"] = key
+            entries.append((normalized, fmt))
+
+        dated = [value for value in dates_on_page if value]
+        page_newest = max(dated) if dated else None
+        page_oldest = min(dated) if dated else None
+        if oldest_so_far is not None and page_newest is not None and page_newest > oldest_so_far:
+            ordered = False
+        if page_oldest is not None and (oldest_so_far is None or page_oldest < oldest_so_far):
+            oldest_so_far = page_oldest
+        predates_cutoff = (
+            ordered
+            and since is not None
+            and bool(dated)
+            and len(dated) == len(dates_on_page)
+            and page_newest is not None
+            and page_newest < since
+        )
+        yield entries, predates_cutoff
+        if len(batch) < _SCAN_PAGE:
+            return
+        start += _SCAN_PAGE
+
+
+def _describe_attachment(
+    data: dict[str, Any],
+    fmt: str,
+    parent_titles: dict[str, str],
+    *,
+    cfg: ZoteroConfig,
+) -> dict[str, Any]:
+    key = str(data["key"])
+    parent_key = str(data.get("parentItem") or "").strip() or None
+    parent_title = parent_titles.get(parent_key or "") or ""
+    filename = str(data.get("filename") or "").strip()
+    if not filename and data.get("path"):
+        filename = Path(str(data["path"]).replace("\\", "/")).name
+    title = parent_title or str(data.get("title") or "").strip() or filename or key
+
+    resolvable = True
+    error: str | None = None
+    try:
+        resolve_attachment_path(data, config=cfg)
+    except ZoteroPathError as exc:
+        resolvable = False
+        error = str(exc)
+
+    return {
+        "attachment_key": key,
+        "parent_key": parent_key,
+        "title": title,
+        "filename": filename,
+        "link_mode": str(data.get("linkMode") or ""),
+        "format": fmt,
+        "content_type": str(data.get("contentType") or ""),
+        "resolvable": resolvable,
+        "error": error,
+        "zotero_url": open_pdf_url(key) if fmt == "pdf" else None,
+        "added_at": _sort_key(data.get("dateAdded")) or "",
+        "modified_at": _sort_key(data.get("dateModified")) or "",
+    }
+
+
 async def list_attachments(
     *,
     query: str = "",
@@ -396,60 +525,23 @@ async def list_attachments(
 
     cfg = config or settings()
     bounded = max(1, min(int(limit), 100))
-    params: dict[str, Any] = {
-        "sort": "dateModified",
-        "direction": "desc",
-        "limit": _SCAN_PAGE,
-    }
-    query_text = query.strip()
-    if query_text:
-        params["q"] = query_text
-
+    candidates: list[tuple[dict[str, Any], str]] = []
+    parent_keys: list[str] = []
+    parent_titles: dict[str, str] = {}
     try:
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            # The local API ignores itemType=attachment, so page through items
-            # and keep attachments that carry a locally stored file.
-            candidates: list[tuple[dict[str, Any], str]] = []
-            parent_keys: list[str] = []
-            start = 0
-            while start < _MAX_SCAN_ITEMS and len(candidates) < bounded:
-                response = await client.get(
-                    f"{cfg.api_base}/api/users/0/items",
-                    params={**params, "start": start},
-                    headers=_request_headers(cfg.api_base),
-                )
-                response.raise_for_status()
-                batch = response.json()
-                if not isinstance(batch, list) or not batch:
-                    break
-                for entry in batch:
-                    if not isinstance(entry, dict):
-                        continue
-                    data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
-                    if str(data.get("itemType") or "") != "attachment":
-                        continue
-                    link_mode = str(data.get("linkMode") or "").strip()
-                    if link_mode not in _STORED_LINK_MODES and link_mode != "linked_file":
-                        continue
-                    fmt = detect_attachment_format(data)
-                    if fmt is None:
-                        continue
-                    key = str(entry.get("key") or data.get("key") or "").strip()
-                    if not is_valid_item_key(key):
-                        continue
-                    normalized = dict(data)
-                    normalized["key"] = key
+            async for entries, _older in _attachment_pages(client, cfg, query=query.strip()):
+                for normalized, fmt in entries:
                     candidates.append((normalized, fmt))
                     parent_key = str(normalized.get("parentItem") or "").strip()
                     if parent_key:
                         parent_keys.append(parent_key)
                     if len(candidates) >= bounded:
                         break
-                if len(batch) < _SCAN_PAGE:
+                if len(candidates) >= bounded:
                     break
-                start += _SCAN_PAGE
-
-            parent_titles = await _fetch_parent_titles(client, cfg, parent_keys)
+            if parent_keys:
+                parent_titles = await _fetch_parent_titles(client, cfg, parent_keys)
     except ZoteroError:
         raise
     except httpx.HTTPStatusError as exc:
@@ -461,39 +553,50 @@ async def list_attachments(
             f"无法连接本机 Zotero（{cfg.api_base}），请确认 Zotero 已运行并启用本地 API。"
         ) from exc
 
-    results: list[dict[str, Any]] = []
-    for data, fmt in candidates:
-        key = str(data["key"])
-        parent_key = str(data.get("parentItem") or "").strip() or None
-        parent_title = parent_titles.get(parent_key or "") or ""
-        filename = str(data.get("filename") or "").strip()
-        if not filename and data.get("path"):
-            filename = Path(str(data["path"]).replace("\\", "/")).name
-        title = parent_title or str(data.get("title") or "").strip() or filename or key
+    return [_describe_attachment(data, fmt, parent_titles, cfg=cfg) for data, fmt in candidates]
 
-        resolvable = True
-        error: str | None = None
-        try:
-            resolve_attachment_path(data, config=cfg)
-        except ZoteroPathError as exc:
-            resolvable = False
-            error = str(exc)
 
-        results.append(
-            {
-                "attachment_key": key,
-                "parent_key": parent_key,
-                "title": title,
-                "filename": filename,
-                "link_mode": str(data.get("linkMode") or ""),
-                "format": fmt,
-                "content_type": str(data.get("contentType") or ""),
-                "resolvable": resolvable,
-                "error": error,
-                "zotero_url": open_pdf_url(key) if fmt == "pdf" else None,
-            }
-        )
-    return results
+async def scan_attachments(
+    *,
+    since: str | None = None,
+    config: ZoteroConfig | None = None,
+) -> list[dict[str, Any]]:
+    """Describe every importable attachment, most recently modified first.
+
+    With ``since`` (a ``YYYY-MM-DD HH:MM:SS`` UTC stamp), paging stops once a
+    whole page predates it, provided the pages seen so far were really sorted
+    newest first. Anything added at or after ``since`` is therefore always
+    returned; older attachments may or may not be.
+    """
+
+    cfg = config or settings()
+    candidates: list[tuple[dict[str, Any], str]] = []
+    parent_keys: list[str] = []
+    parent_titles: dict[str, str] = {}
+    try:
+        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+            async for entries, predates_cutoff in _attachment_pages(client, cfg, since=since):
+                for normalized, fmt in entries:
+                    candidates.append((normalized, fmt))
+                    parent_key = str(normalized.get("parentItem") or "").strip()
+                    if parent_key:
+                        parent_keys.append(parent_key)
+                if since and predates_cutoff:
+                    break
+            if parent_keys:
+                parent_titles = await _fetch_parent_titles(client, cfg, parent_keys)
+    except ZoteroError:
+        raise
+    except httpx.HTTPStatusError as exc:
+        raise ZoteroUnavailable(
+            f"Zotero 本地 API 返回 HTTP {exc.response.status_code}。"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise ZoteroUnavailable(
+            f"无法连接本机 Zotero（{cfg.api_base}），请确认 Zotero 已运行并启用本地 API。"
+        ) from exc
+
+    return [_describe_attachment(data, fmt, parent_titles, cfg=cfg) for data, fmt in candidates]
 
 
 async def fetch_attachment(
@@ -557,5 +660,6 @@ __all__ = [
     "probe",
     "read_attachment_bytes",
     "resolve_attachment_path",
+    "scan_attachments",
     "settings",
 ]

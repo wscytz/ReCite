@@ -26,6 +26,7 @@ import type {
   TocEntry,
   TutorState,
   ZoteroAttachmentItem,
+  ZoteroAutoImportStatus,
 } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -184,6 +185,41 @@ export async function importZoteroItem(
     throw new ApiError(await extractError(response), response.status)
   }
   return (await response.json()) as { document: DocumentMeta; already_imported: boolean }
+}
+
+export async function fetchZoteroAutoImport(): Promise<ZoteroAutoImportStatus> {
+  const response = await fetch(`${API_BASE}/api/integrations/zotero/auto-import`)
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ZoteroAutoImportStatus
+}
+
+/** Switch auto-import of newly saved Zotero attachments on or off. */
+export async function setZoteroAutoImport(enabled: boolean): Promise<ZoteroAutoImportStatus> {
+  const response = await fetch(`${API_BASE}/api/integrations/zotero/auto-import`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ZoteroAutoImportStatus
+}
+
+/** Look for new Zotero attachments now instead of waiting for the next interval. */
+export async function checkZoteroAutoImport(): Promise<{
+  imported: DocumentMeta[]
+  status: ZoteroAutoImportStatus
+}> {
+  const response = await fetch(`${API_BASE}/api/integrations/zotero/auto-import/check`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as { imported: DocumentMeta[]; status: ZoteroAutoImportStatus }
 }
 
 export async function pushCardsToAnki(payload: {
