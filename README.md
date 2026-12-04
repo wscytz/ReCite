@@ -11,7 +11,7 @@
 - **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
 - **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
 - **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
-- **备份与导出**：卡片可导出为 Markdown；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
+- **备份与导出**：卡片可导出为 Markdown；标注可导出为带引文与回跳链接的 Markdown；全量学习数据可导出为一份可读 JSON；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
 - **MCP Server**：通过 stdio 向 Claude Desktop、Cursor 等客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。每条结果带 `reader_url`，在浏览器打开即直达原文页并高亮；从 Zotero 导入的 PDF 另带 `zotero_url`。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
@@ -171,6 +171,8 @@
   - 下载卡片 Markdown：按待审 / 已启用 / 已暂停分组，包含正反面、来源与下次到期；
   - 下载完整备份 `.zip`：用 SQLite 在线备份 API 生成一致性快照，包含 `app.db`、`docs/` 原始文件、`manifest.json` 与恢复说明；`lancedb/` 不进包，启动时会自动重建。
   - 下载 Anki 卡片 `.apkg`：默认导出已启用卡片的正面、背面与来源；GUID 固定为卡片 id，重复导入不会重复建卡；FSRS 调度状态留在本应用，Anki 会按新卡处理。
+  - 下载标注 Markdown：按资料分组，每条标注带页码、引文、备注与标签；文字按原文输出（HTML 与列表/标题符号会被转义，不会被当成 Markdown 结构），末尾附「回到原文」链接，Zotero 导入的 PDF 另有「在 Zotero 中打开」。"回到原文" 的地址取下载请求所在的地址。
+  - 下载全量 JSON：`format` / `version` / `counts` 开头，包含资料元数据与目录、全部 W3C 标注、牌组、卡片及其重放后的 FSRS 状态、只追加的复习日志、导师会话、白板图与播客脚本；不含原文分块（可由原始文件重建）、设置与用量计数。适合备份到自己的存储或喂给其他工具。
 - 备份接口只读，不触发解析、索引或模型调用。恢复时停服务、把包内 `app.db` 与 `docs/` 解压覆盖 `backend/data/`，再运行 `./start.sh`。
 - 备份包含个人资料与学习数据，请妥善保管，不要上传到公开位置。
 
@@ -427,6 +429,8 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/review/summary` | 待审、到期、活跃卡片、准备度与牌组信息 |
 | `GET /api/review/stats?days=30` | 每日复习量、四档评分分布、记得率、到期预测 |
 | `GET /api/export/cards.md` | 下载卡片 Markdown（只读） |
+| `GET /api/export/annotations.md` | 下载全部标注的 Markdown，含引文、备注与回跳链接（只读） |
+| `GET /api/export/library.json` | 下载全量学习数据 JSON（只读） |
 | `GET /api/export/cards.apkg?status=active` | 下载 Anki 卡片包（只读） |
 | `GET /api/export/backup.zip` | 下载含 `app.db` 与原始资料的备份 zip（只读） |
 | `GET /api/integrations/status` | 探测本机 Zotero（23119）与 AnkiConnect（8765）可用性 |
@@ -534,4 +538,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；Phase 4 第一块（Zotero 本机 23119 只读导入与 `zotero://open-pdf` 跳回、AnkiConnect 8765 手动幂等推卡）已落地；第二块已落地：MCP 检索结果带 `reader_url` / `zotero_url`，可在浏览器或 Zotero 中回到原文页，Zotero 新存文献可选自动导入。后续按需推进：FSRS 个性化参数优化器（累计复习超 1,000 条后启用）、Obsidian 桥接（需另行明确授权）、MCP-Apps 小部件导出及可选网页导入。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；Phase 4 第一块（Zotero 本机 23119 只读导入与 `zotero://open-pdf` 跳回、AnkiConnect 8765 手动幂等推卡）已落地；第二块已落地：MCP 检索结果带 `reader_url` / `zotero_url`，可在浏览器或 Zotero 中回到原文页，Zotero 新存文献可选自动导入，并补齐标注 Markdown 与全量 JSON 导出。后续按需推进：FSRS 个性化参数优化器（累计复习超 1,000 条后启用）、Obsidian 桥接（需另行明确授权）、MCP-Apps 小部件导出及可选网页导入。

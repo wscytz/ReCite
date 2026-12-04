@@ -4,6 +4,8 @@ import {
   Check,
   Download,
   ExternalLink,
+  FileJson,
+  Highlighter,
   Loader2,
   Package,
   RotateCcw,
@@ -754,6 +756,22 @@ export function ReviewDialog({
                   下载卡片 Markdown
                 </a>
                 <a
+                  href="/api/export/annotations.md"
+                  download
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
+                >
+                  <Highlighter size={12} aria-hidden="true" />
+                  下载标注 Markdown
+                </a>
+                <a
+                  href="/api/export/library.json"
+                  download
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
+                >
+                  <FileJson size={12} aria-hidden="true" />
+                  下载全量 JSON
+                </a>
+                <a
                   href="/api/export/backup.zip"
                   download
                   className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-[11px] text-[#4A4A4A] transition-colors hover:bg-[#F4F4F1]"
@@ -771,7 +789,7 @@ export function ReviewDialog({
                 </a>
               </div>
               <p className="text-[10px] leading-4 text-[#7C7C77]">
-                备份包含 app.db 与原始资料；检索索引会在下次启动时重建。APKG 只含已启用卡片的文本，调度状态留在本应用。请妥善保管，不要上传到公开位置。
+                备份包含 app.db 与原始资料；检索索引会在下次启动时重建。标注 Markdown 带引文与回跳链接；全量 JSON 含资料、标注、卡片、复习日志、白板与播客脚本，不含原文分块。APKG 只含已启用卡片的文本，调度状态留在本应用。请妥善保管，不要上传到公开位置。
               </p>
 
               <div className="rounded-lg border border-line bg-[#FCFCFA] p-3">

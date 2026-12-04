@@ -337,6 +337,23 @@ def list_cards(
         ]
 
 
+def all_cards(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every card with its replayed FSRS state, read through one connection.
+
+    For exports that need a single consistent snapshot of the whole library;
+    unlike :func:`list_cards` there is no status filter and no row limit.
+    """
+
+    rows = connection.execute("SELECT * FROM cards ORDER BY created_at, id").fetchall()
+    decks = {deck.id: deck for deck in list_decks()}
+    now = _now()
+    return [
+        _row_to_card(row, decks[row["deck_id"]], now, connection)
+        for row in rows
+        if row["deck_id"] in decks
+    ]
+
+
 def update_card(
     card_id: str,
     *,

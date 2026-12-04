@@ -1,24 +1,31 @@
-"""Read-only exports: a restorable backup archive and Markdown cards.
+"""Read-only exports: a restorable backup archive, cards, and portable copies.
 
 The archive is a restore unit: a consistent SQLite snapshot plus the original
 documents. LanceDB is deliberately excluded; it is rebuilt from ``app.db`` on
 the next start, and copying it while the worker writes is not useful.
+
+Alongside it sit the formats meant to be read elsewhere: cards as Markdown or
+an Anki package, every annotation as Markdown with links back to its page, and
+the whole learning library as one JSON document.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
+import re
 import sqlite3
 import zipfile
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import genanki
 
-from . import cards, db, paths
+from . import annotations, cards, db, paths, store, zotero
 
 EXPORT_FORMAT = "justasimple-reader-backup"
 EXPORT_VERSION = 1
@@ -257,3 +264,290 @@ def write_backup_archive(destination: Path) -> dict[str, Any]:
         snapshot.unlink(missing_ok=True)
 
     return manifest
+
+
+# --- portable exports -------------------------------------------------------
+
+LIBRARY_FORMAT = "justasimple-reader-library"
+LIBRARY_VERSION = 1
+MOTIVATION_LABELS = {
+    "highlighting": "高亮",
+    "commenting": "备注",
+    "note-taking": "笔记",
+    "bookmarking": "书签",
+}
+# Line starts that would turn a note into a list, heading, quote or fence.
+_MARKDOWN_BLOCK_START = re.compile(r"^(?:[-+*]\s|\d+[.)]\s|#{1,6}\s|>|`{3,}|~{3,})")
+
+
+def library_filename() -> str:
+    return f"justasimple-reader-library-{_stamp()}.json"
+
+
+def annotations_filename() -> str:
+    return f"justasimple-reader-annotations-{_stamp()}.md"
+
+
+def _load(raw: Any, default: Any) -> Any:
+    try:
+        value = json.loads(raw) if raw else default
+    except (TypeError, ValueError):
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def library_export() -> dict[str, Any]:
+    """Everything the user made or learned, as readable JSON.
+
+    A portable companion to the restorable backup archive: documents with
+    their tables of contents and annotations, decks, cards with their replayed
+    FSRS state, the append-only review log, tutor sessions, whiteboards and
+    podcast scripts. Chunk text is left out (it is rebuilt from the source
+    files), and so are settings and usage accounting.
+    """
+
+    with db.connect() as connection:
+        # One read transaction, so every table shows the same moment.
+        connection.execute("BEGIN")
+        annotation_rows = connection.execute(
+            "SELECT doc_id, annotation_json FROM annotations ORDER BY created_at, id"
+        ).fetchall()
+        reviews = [
+            {
+                "seq": int(row["seq"]),
+                "card_id": str(row["card_id"]),
+                "op": str(row["op"]),
+                "target_seq": row["target_seq"],
+                "rating": row["rating"],
+                "reviewed_at": str(row["reviewed_at"]),
+                "duration_ms": row["duration_ms"],
+                "context": _load(row["context_json"], {}),
+            }
+            for row in connection.execute(
+                "SELECT seq, card_id, op, target_seq, rating, reviewed_at, duration_ms,"
+                " context_json FROM reviews ORDER BY seq"
+            )
+        ]
+        all_cards = cards.all_cards(connection)
+        boards = [
+            {
+                "id": str(row["id"]),
+                "title": str(row["title"]),
+                "graph": _load(row["graph_json"], {"nodes": [], "edges": []}),
+                "created_at": str(row["created_at"]),
+                "updated_at": str(row["updated_at"]),
+            }
+            for row in connection.execute("SELECT * FROM boards ORDER BY created_at, id")
+        ]
+        podcasts = [
+            {
+                "id": str(row["id"]),
+                "title": str(row["title"]),
+                "doc_ids": _load(row["doc_ids_json"], []),
+                "focus": str(row["focus"]),
+                "status": str(row["status"]),
+                "script": _load(row["script_json"], {}),
+                "timeline": _load(row["timeline_json"], []),
+                "duration_ms": int(row["duration_ms"]),
+                "error": row["error"],
+                "created_at": str(row["created_at"]),
+                "updated_at": str(row["updated_at"]),
+            }
+            for row in connection.execute("SELECT * FROM podcasts ORDER BY created_at, id")
+        ]
+        tutor_sessions = [
+            {
+                "id": str(row["id"]),
+                "doc_ids": _load(row["doc_ids_json"], []),
+                "state": str(row["state"]),
+                "attempt_count": int(row["attempt_count"]),
+                "turns": int(row["turns"]),
+                "topic": str(row["topic"]),
+                "probe": str(row["probe"]),
+                "misconception": row["misconception"],
+                "source": _load(row["source_json"], {}),
+                "created_at": str(row["created_at"]),
+                "updated_at": str(row["updated_at"]),
+            }
+            for row in connection.execute("SELECT * FROM tutor_sessions ORDER BY created_at, id")
+        ]
+        connection.execute("COMMIT")
+
+    annotations: dict[str, list[dict[str, Any]]] = {}
+    for row in annotation_rows:
+        annotation = _load(row["annotation_json"], {})
+        if annotation:
+            annotations.setdefault(str(row["doc_id"]), []).append(annotation)
+
+    documents = []
+    for meta in reversed(store.list_documents()):
+        entry = dict(meta)
+        entry["toc"] = store.load_toc(meta["id"])
+        entry["annotations"] = annotations.get(meta["id"], [])
+        documents.append(entry)
+
+    return {
+        "format": LIBRARY_FORMAT,
+        "version": LIBRARY_VERSION,
+        "exported_at": db.utcnow(),
+        "schema_version": db.SCHEMA_VERSION,
+        "counts": {
+            "documents": len(documents),
+            "annotations": sum(len(entry["annotations"]) for entry in documents),
+            "decks": len(cards.list_decks()),
+            "cards": len(all_cards),
+            "reviews": len(reviews),
+            "tutor_sessions": len(tutor_sessions),
+            "boards": len(boards),
+            "podcasts": len(podcasts),
+        },
+        "documents": documents,
+        "decks": [dataclasses.asdict(deck) for deck in cards.list_decks()],
+        "cards": all_cards,
+        "reviews": reviews,
+        "tutor_sessions": tutor_sessions,
+        "boards": boards,
+        "podcasts": podcasts,
+    }
+
+
+def library_json() -> str:
+    return json.dumps(library_export(), ensure_ascii=False, indent=2)
+
+
+def _markdown_text(value: Any) -> str:
+    """User text that has to stay text: no HTML, no accidental block syntax."""
+
+    kept: list[str] = []
+    for line in str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        escaped = line.replace("\\", "\\\\").replace("<", "\\<").replace(">", "\\>")
+        stripped = escaped.lstrip()
+        if _MARKDOWN_BLOCK_START.match(stripped):
+            indent = escaped[: len(escaped) - len(stripped)]
+            escaped = indent + "\\" + stripped
+        kept.append(escaped)
+    return "\n".join(kept)
+
+
+def _quote_block(text: str, indent: str) -> list[str]:
+    return [(f"{indent}> {line}" if line else f"{indent}>") for line in _markdown_text(text).split("\n")]
+
+
+def _local_time(value: Any) -> str:
+    raw = str(value or "").strip()
+    try:
+        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _back_links(document: dict[str, Any], page: int | None, reader_base: str) -> list[tuple[str, str]]:
+    links: list[tuple[str, str]] = []
+    doc_id = str(document["id"])
+    if reader_base:
+        params: dict[str, str] = {"doc": doc_id}
+        if page:
+            params["page"] = str(page)
+        links.append(("回到原文", f"{reader_base}/?{urlencode(params)}"))
+
+    external = document.get("external_source")
+    if document.get("format") == "pdf" and isinstance(external, dict) and external.get("provider") == "zotero":
+        try:
+            links.append(
+                ("在 Zotero 中打开", zotero.open_pdf_url(str(external.get("attachment_key") or ""), page))
+            )
+        except zotero.ZoteroError:
+            pass
+    return links
+
+
+def _annotation_block(
+    annotation: dict[str, Any],
+    document: dict[str, Any],
+    reader_base: str,
+) -> list[str]:
+    target = annotation.get("target") if isinstance(annotation.get("target"), dict) else {}
+    selectors = [item for item in (target.get("selector") or []) if isinstance(item, dict)]
+    page = annotations.page_from_selectors(selectors)
+    quote = next(
+        (str(item.get("exact")) for item in selectors if item.get("type") == "TextQuoteSelector" and item.get("exact")),
+        "",
+    )
+    bodies = [
+        item
+        for item in (annotation.get("body") or [])
+        if isinstance(item, dict) and item.get("type") == "TextualBody" and str(item.get("value") or "").strip()
+    ]
+    notes = [str(item["value"]).strip() for item in bodies if item.get("purpose") != "tagging"]
+    tags = [str(item["value"]).strip() for item in bodies if item.get("purpose") == "tagging"]
+
+    motivation = str(annotation.get("motivation") or "highlighting")
+    header = " · ".join(
+        part
+        for part in (
+            f"**第 {page} 页**" if page else "",
+            MOTIVATION_LABELS.get(motivation, motivation),
+            _local_time(annotation.get("created")),
+        )
+        if part
+    )
+
+    lines = [f"- {header}"]
+    if quote:
+        lines += _quote_block(quote, "  ")
+        lines.append("")
+
+    blocks: list[list[str]] = []
+    for note in notes:
+        note_lines = _markdown_text(note).split("\n")
+        blocks.append(["  备注：" + note_lines[0]] + ["  " + line for line in note_lines[1:]])
+    if tags:
+        blocks.append(["  标签：" + " ".join(tag if tag.startswith("#") else f"#{tag}" for tag in tags)])
+    for block in blocks:
+        lines += block + [""]
+
+    links = _back_links(document, page, reader_base)
+    if links:
+        lines.append("  " + " · ".join(f"[{label}]({url})" for label, url in links))
+    lines.append("")
+    return lines
+
+
+def annotations_markdown(reader_base: str = "") -> str:
+    """Every annotation as Markdown, grouped by document.
+
+    Each entry keeps the quote that locates it again when the layout moves,
+    the note, and links back to the page in the reader and (for PDFs imported
+    from Zotero) in Zotero.
+    """
+
+    documents = {document["id"]: document for document in store.list_documents()}
+    with db.connect() as connection:
+        rows = connection.execute(
+            "SELECT doc_id, annotation_json FROM annotations ORDER BY created_at, id"
+        ).fetchall()
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        annotation = _load(row["annotation_json"], {})
+        if annotation and str(row["doc_id"]) in documents:
+            grouped.setdefault(str(row["doc_id"]), []).append(annotation)
+
+    total = sum(len(items) for items in grouped.values())
+    lines = ["# 标注与笔记", "", f"> 导出时间：{db.utcnow()} · 共 {total} 条", ""]
+    ordered = sorted(
+        (document for document in documents.values() if grouped.get(document["id"])),
+        key=lambda document: (document["created_at"], document["id"]),
+    )
+    for document in ordered:
+        items = grouped[document["id"]]
+        lines += [f"## {_markdown_text(document['name'])}", "", f"共 {len(items)} 条", ""]
+        for annotation in items:
+            lines += _annotation_block(annotation, document, reader_base)
+
+    if not ordered:
+        lines += ["还没有标注。在阅读器里框选原文即可添加。", ""]
+    return "\n".join(lines).rstrip() + "\n"
