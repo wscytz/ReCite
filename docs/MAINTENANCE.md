@@ -2,9 +2,9 @@
 
 这个仓库是本地单人使用的学习工具，不是要长期扩张的产品。维护目标只有两个：真实阅读时能打开，引用能对得上。下面五条习惯都是为了以最低成本守住这两点。
 
-## 1. 先读 `CLAUDE.md`，守住契约
+## 1. 先读 `AGENTS.md`，守住契约
 
-根目录的 `CLAUDE.md` 是项目章程。改代码前先读一遍；确实需要改契约时，先改章程并写清迁移方式，再动代码。当前受保护的部分：
+根目录的 `AGENTS.md` 是项目章程。改代码前先读一遍；确实需要改契约时，先改章程并写清迁移方式，再动代码。当前受保护的部分：
 
 | 契约 | 当前约定 |
 | --- | --- |
@@ -23,7 +23,7 @@
 | 牌组 | `default` 不可删；删除前必须没有卡片；复习队列按 `deck_id` 过滤；学习统计是全库口径。 |
 | 导出与备份 | 备份必须用 SQLite 在线备份 API；包内 `app.db` + `docs/` + `manifest.json`，排除 `lancedb/`；APKG 只导出文本、GUID 固定为 card id、不迁移调度状态；接口只读。 |
 | MCP Server | `app/mcp_server.py` 走 stdio；工具名与参数是外部客户端契约；除 `create_card`（只建待审卡）外全部只读；stdout 只能给协议，日志走 stderr。 |
-| 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `CLAUDE.md` §13。`CONTEXTUAL_AUTO=0` 时只允许手动生成，避免索引后自动消耗 token。 |
+| 上下文检索 | 摘要存 `chunks.context`，只进索引与向量，不进回答提示词；Worker 只读后端 `.env` 模型配置；`context_state` 与哈希缓存语义见 `AGENTS.md` §13。`CONTEXTUAL_AUTO=0` 时只允许手动生成，避免索引后自动消耗 token。 |
 | 重排 | 只在 `RERANK_BASE_URL` + `RERANK_MODEL` 都配置时启用；先召回 Top-30 再取 Top-6；超时/报错必须回退原顺序。 |
 | 空间白板 | 图 JSON 由浏览器生成；后端只校验（节点 id 唯一、坐标有限、边端点存在、200/400 上限）并存取；布局只在浏览器用 elkjs。 |
 | 双人播客 | 脚本 JSON + OpenAI 兼容 TTS + ffmpeg；每条台词独立合成，轮换间 400ms 静音，时间轴毫秒级；音频是可重建产物，删除播客必须删音频。 |
@@ -192,7 +192,7 @@ curl -OJ http://127.0.0.1:8000/api/export/backup.zip
 | SSE 事件顺序 | 前端流式解析依赖 `citations` 在前、`done` 在最后；`tutor` 只能出现在 `citations` 之后、第一条 `delta` 之前，且仅限深学模式。 |
 | 导师阶段名与控制行 | 前端阶段标签、提示词拼装与状态迁移都按这些字符串判断；控制行必须在流中剥离。 |
 | artifact 宿主与消息协议 | `sandbox.html`、CSP 指令、`artifact-render` / `artifact-resize` 消息名与 120–900px 上限共同构成隔离边界。 |
-| MCP 工具名与参数 | Claude Desktop / Cursor 的配置与调用都按这些名字；stdout 被协议占用，不能混入日志。 |
+| MCP 工具名与参数 | MCP 客户端的配置与调用都按这些名字；stdout 被协议占用，不能混入日志。 |
 | 声明式围栏名与 JSON schema | `chart` / `compare` / `quiz` 的字段名、长度关系与 0 基 `answer` 是提示词、Zod 校验与渲染组件之间的协议。 |
 | `reviews` 的只追加语义 | 撤销必须是新行；改成 UPDATE/DELETE 会破坏无损重算与未来参数升级。 |
 | 资料颜色 `#2563EB` / `#D97706` | 角标、高亮框和资料库共同表达双色溯源。 |
