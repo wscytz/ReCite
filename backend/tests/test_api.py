@@ -620,3 +620,36 @@ def test_search_endpoint_works_without_model_config(client: TestClient) -> None:
     assert client.get("/api/search", params={"q": "   "}).status_code == 400
     assert client.get("/api/search", params={"q": "候鸟", "doc_ids": "nope"}).status_code == 404
 
+
+
+def test_internal_shutdown_requires_the_shell_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Without a configured token the endpoint is closed.
+    assert client.post("/api/internal/shutdown").status_code == 403
+
+    token = "shell-" + "token"
+    monkeypatch.setenv("READER_SHUTDOWN_TOKEN", token)
+    assert client.post("/api/internal/shutdown").status_code == 403
+    assert (
+        client.post(
+            "/api/internal/shutdown",
+            headers={"X-Shutdown-Token": "wrong"},
+        ).status_code
+        == 403
+    )
+
+    called = []
+    monkeypatch.setattr(main_module, "_terminate_self", lambda: called.append(True))
+    accepted = client.post(
+        "/api/internal/shutdown",
+        headers={"X-Shutdown-Token": token},
+    )
+    assert accepted.status_code == 202
+    for _ in range(20):
+        if called:
+            break
+        import time
+
+        time.sleep(0.05)
+    assert called == [True]

@@ -11,9 +11,13 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import hmac
 import json
 import logging
+import os
+import signal
 import tempfile
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -157,6 +161,28 @@ def _queue_missing_indexes() -> None:
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/api/internal/shutdown", include_in_schema=False, status_code=202)
+async def internal_shutdown(request: Request) -> Response:
+    """Ask this process to stop; only the desktop shell knows the token."""
+
+    expected = os.getenv("READER_SHUTDOWN_TOKEN", "").strip()
+    provided = request.headers.get("x-shutdown-token", "").strip()
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="停机令牌无效。")
+
+    timer = threading.Timer(0.25, _terminate_self)
+    timer.daemon = True
+    timer.start()
+    return Response(status_code=202)
+
+
+def _terminate_self() -> None:
+    try:
+        os.kill(os.getpid(), signal.SIGTERM)
+    except OSError:
+        logger.warning("Could not request a graceful shutdown", exc_info=True)
 
 
 @app.get("/api/status")

@@ -26,6 +26,13 @@ def _data_dir() -> Path:
 
 
 DATA_DIR = _data_dir()
+
+# A packaged build keeps its configuration next to its data rather than in the
+# read-only bundle; values there override backend/.env for both processes.
+_data_env = DATA_DIR / ".env"
+if _data_env.is_file():
+    load_dotenv(_data_env, override=True)
+
 DOCS_DIR = DATA_DIR / "docs"
 DB_PATH = DATA_DIR / "app.db"
 LANCEDB_DIR = DATA_DIR / "lancedb"

@@ -31,6 +31,8 @@ cd backend && uv run python -m app.mcp_server
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
+- 桌面壳：`./desktop.sh dev` 调试、`./desktop.sh build` 构建 `.app/.dmg`；产物在 `src-tauri/target/release/bundle/macos/`。壳只负责运行时、API/Worker 生命周期与窗口，不承载业务逻辑。
+
 - 依赖由 uv 管理：`backend/pyproject.toml` + `backend/uv.lock` 是真相源。API 运行时依赖与 Worker 依赖（`worker` 组，含 Docling）分组声明。
 - 数据目录 `backend/data/`，全部**不提交 Git**：
   - `docs/<doc_id>/source.pdf` 或 `source.epub`：上传的原始文件。
