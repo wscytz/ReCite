@@ -13,7 +13,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-from . import ankiconnect, contextual, paths, podcast, rerank, zotero
+from . import ankiconnect, contextual, paths, podcast, rerank, zotero, zotero_sync
 
 
 def _host(value: str) -> str | None:
@@ -81,6 +81,12 @@ def snapshot() -> dict[str, Any]:
 
     zot = zotero.describe()
     anki = ankiconnect.describe()
+    # The doctor never creates a database: read the setting only if the app has run.
+    auto = (
+        zotero_sync.status()
+        if paths.DB_PATH.is_file()
+        else {"enabled": False, "known_count": 0, "auto_imported_count": 0, "errors": [], "last_error": None}
+    )
     if not zot["configured_valid"]:
         issues.append("Zotero 本地桥接配置无效：" + str(zot["reason"] or "原因未知"))
     if not anki["configured_valid"]:
@@ -127,6 +133,13 @@ def snapshot() -> dict[str, Any]:
         },
         "integrations": {
             "zotero": zot,
+            "zotero_auto_import": {
+                "enabled": bool(auto["enabled"]),
+                "known_count": int(auto["known_count"]),
+                "auto_imported_count": int(auto["auto_imported_count"]),
+                "error_count": len(auto["errors"]),
+                "last_error": auto["last_error"],
+            },
             "anki": anki,
         },
         "enabled": enabled,
@@ -219,12 +232,23 @@ def render(info: dict[str, Any]) -> str:
 
     integrations = info.get("integrations") or {}
     zot = integrations.get("zotero") or {}
+    auto = integrations.get("zotero_auto_import") or {}
     anki = integrations.get("anki") or {}
+    if auto.get("enabled"):
+        auto_line = (
+            f"Zotero 自动导入: 已开启（基线 {auto.get('known_count', 0)} 个附件，"
+            f"已自动导入 {auto.get('auto_imported_count', 0)} 篇，失败 {auto.get('error_count', 0)} 篇）"
+        )
+        if auto.get("last_error"):
+            auto_line += f"；最近一次检查未连上：{auto['last_error']}"
+    else:
+        auto_line = "Zotero 自动导入: 未开启（只处理开启之后新存入的 PDF / EPUB）"
     lines.extend(
         [
             "[本地生态桥接（Phase 4，可选加法）]",
             f"Zotero 本地 API: {zot.get('api_base') or '未配置'}"
             + (f"（链接附件根目录: {zot['linked_base_dir']}）" if zot.get("linked_base_dir") else "（未设链接附件根目录，仅支持 storage 内附件）"),
+            auto_line,
             f"AnkiConnect: {anki.get('url') or '未配置'}（默认牌组: {anki.get('default_deck') or 'Just a Simple Reader'}，"
             f"笔记类型: {anki.get('note_type') or 'Just a Simple Reader'}，仅手动推送）",
             "",

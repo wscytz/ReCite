@@ -102,6 +102,10 @@ class ZoteroImportRequest(BaseModel):
     kind: Literal["textbook", "reference"] = "reference"
 
 
+class ZoteroAutoImportRequest(BaseModel):
+    enabled: bool
+
+
 class AnkiPushRequest(BaseModel):
     deck_name: str | None = Field(default=None, max_length=120)
     status: Literal["active", "pending", "suspended", "all"] = "active"

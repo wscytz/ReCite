@@ -291,6 +291,29 @@ def transaction() -> Iterator[sqlite3.Connection]:
         connection.execute("COMMIT")
 
 
+# --- key/value settings shared by the API and the worker ----------------------
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with connect() as connection:
+        row = connection.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row is not None else default
+
+
+def set_setting(key: str, value: str | None) -> None:
+    """Store one setting; ``None`` removes it."""
+
+    with transaction() as connection:
+        if value is None:
+            connection.execute("DELETE FROM settings WHERE key = ?", (key,))
+        else:
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = ?",
+                (key, value, value),
+            )
+
+
 def _enable_wal(connection: sqlite3.Connection) -> None:
     """Switch to WAL, tolerating another process doing the same switch.
 

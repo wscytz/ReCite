@@ -24,6 +24,8 @@ export interface ExternalSource {
   attachment_key: string
   parent_key?: string | null
   link_mode?: string
+  /** True when the document was brought in by the opt-in Zotero auto-import. */
+  auto?: boolean
 }
 
 export interface DocumentMeta {
@@ -81,6 +83,19 @@ export interface ZoteroAttachmentItem {
   error: string | null
   zotero_url: string | null
   already_imported_doc_id: string | null
+}
+
+export interface ZoteroAutoImportStatus {
+  enabled: boolean
+  enabled_at: string | null
+  /** Attachments recorded as "already there" when auto-import was switched on. */
+  known_count: number
+  auto_imported_count: number
+  errors: Array<{ attachment_key: string; error: string }>
+  checked_at: string | null
+  /** Set while Zotero is not running; cleared by the next successful check. */
+  last_error: string | null
+  check_interval_seconds: number
 }
 
 export interface AnkiPushResult {

@@ -290,6 +290,45 @@ export default function App() {
     [],
   )
 
+  const handleAutoImported = useCallback((arrived: DocumentMeta[]) => {
+    // Brought in by the Zotero auto-import: add them to the library without
+    // pulling the reader away from what it is showing.
+    setDocuments((current) => [
+      ...arrived.filter((document) => !current.some((entry) => entry.id === document.id)),
+      ...current,
+    ])
+    setSelectedDocumentIds((current) => {
+      const next = new Set(current)
+      for (const document of arrived) {
+        next.add(document.id)
+      }
+      return next
+    })
+  }, [])
+
+  // Say so once when an auto-imported document shows up, including the ones
+  // the background check finds while this dialog is closed.
+  const knownDocumentIds = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    if (booting) {
+      return
+    }
+    if (knownDocumentIds.current === null) {
+      knownDocumentIds.current = new Set(documents.map((document) => document.id))
+      return
+    }
+    const known = knownDocumentIds.current
+    const arrived = documents.filter(
+      (document) => !known.has(document.id) && document.external_source?.auto === true,
+    )
+    knownDocumentIds.current = new Set(documents.map((document) => document.id))
+    if (arrived.length === 1) {
+      setNotice(`已从 Zotero 自动导入《${arrived[0].name}》，正在解析。`)
+    } else if (arrived.length > 1) {
+      setNotice(`已从 Zotero 自动导入 ${arrived.length} 篇文献，正在解析。`)
+    }
+  }, [booting, documents])
+
   const handleToggleDocument = useCallback((docId: string) => {
     setSelectedDocumentIds((current) => {
       const next = new Set(current)
@@ -624,6 +663,7 @@ export default function App() {
         open={zoteroOpen}
         onClose={() => setZoteroOpen(false)}
         onImported={handleZoteroImported}
+        onAutoImported={handleAutoImported}
         onOpenDocument={handleSelectDocument}
       />
     </div>

@@ -177,6 +177,7 @@
 ### 本地生态桥接（Phase 4，可选加法）
 
 - **Zotero 本机导入（`127.0.0.1:23119`）**：资料库下拉菜单或上传页可打开「从本机 Zotero 导入」，只访问本机 Zotero API（不引入远程 API Key），同时兼容 `imported_file`、`imported_url`（浏览器保存的本地副本）与 `linked_file`（支持 `attachments:` 相对前缀，严格校验允许根目录与符号链接边界，绝不移动或改写 Zotero 原文件）。重复导入同一 `attachmentKey` 幂等返回；导入后的 PDF 在工具栏提供按附件自身 `attachmentKey` 生成的 `zotero://open-pdf/library/items/{attachmentKey}?page={n}` 跳回链接。
+- **Zotero 新存文献自动导入（可选开关，默认关闭）**：在「从本机 Zotero 导入」对话框里打开后，只有**开启之后**新存入 Zotero 的 PDF / EPUB 会被自动导入并排队解析；开启时库里的现有附件记为基线，不会被动。应用运行期间每 20 秒检查一次，应用没开时新存的文献在下次启动后补上；每轮最多导入 3 篇，尚未下载到本地的附件会再等几轮，仍不行则在对话框里列出原因并停止重试（可手动导入）。在阅读器里删除自动导入的资料后它不会再次出现。开关与基线存 SQLite；对 Zotero 始终只读。
 - **AnkiConnect 手动推卡（`127.0.0.1:8765`）**：在「复习 → 统计」提供可选的手动推送到 AnkiConnect（只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志）；通过每张卡片唯一标签 `jsr::card::<card_id>` 幂等去重更新，来源来自 Zotero 的卡片背面会附带 `zotero://open-pdf` 深度链接；首次推送会在 Anki 自动创建笔记类型「Just a Simple Reader」（可用 `ANKI_NOTE_TYPE` 指定已有类型，按前两个字段映射正反面），更换目标牌组时会把已推送卡片一起移动，失败时逐卡显示原因。未启动 Zotero 或 Anki 时所有核心功能照常可用；Obsidian 桥接未经明确授权不启用。
 
 ### Obsidian Markdown 卡片
@@ -232,6 +233,10 @@ justasimple-reader/
 │       ├── podcasts.py         # 播客持久化与 Worker 生成编排
 │       ├── export.py           # 备份 zip 与卡片 Markdown 导出
 │       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片；结果带 reader_url / zotero_url）
+│       ├── zotero.py           # Zotero 本地 API 桥接：路径解析、跳回链接、附件扫描
+│       ├── zotero_sync.py      # Zotero 导入路径与「新存文献自动导入」（可选开关）
+│       ├── ankiconnect.py      # AnkiConnect 手动推卡（幂等，不依赖界面语言）
+│       ├── doctor.py           # 后台能力自检快照
 │       ├── llm.py              # LiteLLM 接入、提示词、错误信息
 │       ├── annotations.py      # W3C 选择器与校验
 │       ├── ingest.py           # PDF 原生文本层抽取与分块
@@ -427,6 +432,9 @@ backend/data/                    # 可整体删除重建（会连原始文件一
 | `GET /api/integrations/status` | 探测本机 Zotero（23119）与 AnkiConnect（8765）可用性 |
 | `GET /api/integrations/zotero/items` | 列出本机 Zotero 可导入的 PDF/EPUB 附件（含路径可解析状态） |
 | `POST /api/integrations/zotero/import` | 按 `attachment_key` 只读导入 Zotero 附件并入队解析（幂等） |
+| `GET /api/integrations/zotero/auto-import` | 「新存文献自动导入」的状态：开关、基线数量、已自动导入篇数、失败原因 |
+| `PUT /api/integrations/zotero/auto-import` | 开关自动导入；开启时以当前库为基线（Zotero 未运行返回 503） |
+| `POST /api/integrations/zotero/auto-import/check` | 立即检查一次新文献（未开启返回 409） |
 | `POST /api/integrations/anki/push` | 显式手动推送本地卡片到本机 AnkiConnect（按标签幂等更新） |
 | `GET /api/decks` | 牌组列表 |
 | `POST /api/decks` | 新建牌组 |
@@ -526,4 +534,4 @@ cd frontend && npm run copy-pdf-assets && npm run build
 
 ## 下一步（与产品路线图对齐）
 
-Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；Phase 4 第一块（Zotero 本机 23119 只读导入与 `zotero://open-pdf` 跳回、AnkiConnect 8765 手动幂等推卡）已落地。后续按需推进：FSRS 个性化参数优化器（累计复习超 1,000 条后启用）、Obsidian 桥接（需另行明确授权）及可选网页导入。
+Phase 1 的承重柱已经立住；Phase 2 的可见能力已落地：苏格拉底状态机、快查/深学双轨、FSRS-6 只追加日志、卡片分诊收件箱、考期就绪度、零外联交互实验沙箱，以及统计图 / 对比表 / 测验卡声明式组件；复习面板也已带上基础学习统计。AG-UI 事件协议仍有意沿用现有 SSE。MCP Server 已提供只读工具与待审卡片创建。Phase 3 的上下文检索、可选重排、React Flow 空间白板与双人播客已落地；Phase 4 第一块（Zotero 本机 23119 只读导入与 `zotero://open-pdf` 跳回、AnkiConnect 8765 手动幂等推卡）已落地；第二块已落地：MCP 检索结果带 `reader_url` / `zotero_url`，可在浏览器或 Zotero 中回到原文页，Zotero 新存文献可选自动导入。后续按需推进：FSRS 个性化参数优化器（累计复习超 1,000 条后启用）、Obsidian 桥接（需另行明确授权）、MCP-Apps 小部件导出及可选网页导入。

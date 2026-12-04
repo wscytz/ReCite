@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 import logging
 import tempfile
@@ -46,6 +47,7 @@ from . import (
     store,
     tutor,
     zotero,
+    zotero_sync,
 )
 from .llm import (
     SnipContext,
@@ -74,6 +76,7 @@ from .schemas import (
     DeckUpdateRequest,
     PodcastCreateRequest,
     TutorSessionRequest,
+    ZoteroAutoImportRequest,
     ZoteroImportRequest,
 )
 
@@ -113,7 +116,14 @@ async def lifespan(_app: FastAPI):
     store.ensure_data_dirs()
     store.import_legacy_documents()
     _queue_missing_indexes()
-    yield
+    # Opt-in Zotero auto-import. It sleeps unless the user switched it on.
+    auto_import = asyncio.create_task(zotero_sync.run())
+    try:
+        yield
+    finally:
+        auto_import.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await auto_import
 
 
 app = FastAPI(
@@ -789,64 +799,54 @@ async def list_zotero_items(
 
 @app.post("/api/integrations/zotero/import", status_code=201)
 async def import_zotero_item(body: ZoteroImportRequest) -> JSONResponse:
-    key = body.attachment_key.strip()
-    if not zotero.is_valid_item_key(key):
-        raise HTTPException(status_code=422, detail="无效的 Zotero 附件 key。")
-
-    existing = store.find_document_by_external_ref("zotero", key)
-    if existing is not None:
-        return JSONResponse(
-            status_code=200,
-            content={"document": existing, "already_imported": True},
-        )
-
     try:
-        data, parent_title = await zotero.fetch_attachment(key)
+        meta, already_imported = await zotero_sync.import_attachment(
+            body.attachment_key,
+            kind=body.kind,
+        )
     except zotero.ZoteroUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except zotero.ZoteroError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    try:
-        display_name, fmt, raw_bytes, link_mode = await run_in_threadpool(
-            zotero.read_attachment_bytes,
-            data,
-            parent_title=parent_title,
-        )
-    except zotero.ZoteroPathError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail="读取 Zotero 附件失败，请检查文件权限。") from exc
-
-    try:
-        detected = store.detect_format(display_name, raw_bytes)
-    except store.DocumentFormatError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    external_source = {
-        "provider": "zotero",
-        "attachment_key": key,
-        "parent_key": str(data.get("parentItem") or "").strip() or None,
-        "link_mode": link_mode,
-    }
-    try:
-        meta = await run_in_threadpool(
-            store.create_document,
-            source_bytes=raw_bytes,
-            name=display_name,
-            kind=body.kind,
-            fmt=detected or fmt,
-            external_source=external_source,
-        )
-    except OSError as exc:
+    except OSError:
         logger.exception("Could not store imported Zotero attachment")
-        raise HTTPException(status_code=500, detail="保存导入的资料失败，请重试。") from exc
+        raise HTTPException(status_code=500, detail="保存导入的资料失败，请重试。")
 
-    handlers.enqueue_parse(meta["id"])
     return JSONResponse(
-        status_code=201,
-        content={"document": meta, "already_imported": False},
+        status_code=200 if already_imported else 201,
+        content={"document": meta, "already_imported": already_imported},
     )
+
+
+@app.get("/api/integrations/zotero/auto-import")
+async def zotero_auto_import_status() -> dict[str, Any]:
+    """State of the opt-in auto-import of newly saved Zotero attachments."""
+
+    return zotero_sync.status()
+
+
+@app.put("/api/integrations/zotero/auto-import")
+async def set_zotero_auto_import(body: ZoteroAutoImportRequest) -> dict[str, Any]:
+    """Switch auto-import on (needs Zotero running for its baseline) or off."""
+
+    if not body.enabled:
+        return zotero_sync.disable()
+    try:
+        return await zotero_sync.enable()
+    except zotero.ZoteroUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except zotero.ZoteroError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/integrations/zotero/auto-import/check")
+async def check_zotero_auto_import() -> dict[str, Any]:
+    """Look for new attachments now instead of waiting for the next interval."""
+
+    if not zotero_sync.is_enabled():
+        raise HTTPException(status_code=409, detail="自动导入未开启。")
+    imported = await zotero_sync.check_once(force_full=True)
+    return {"imported": imported, "status": zotero_sync.status()}
 
 
 @app.post("/api/integrations/anki/push")
