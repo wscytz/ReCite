@@ -42,6 +42,7 @@ from . import (
     contextual,
     db,
     embeddings,
+    explain,
     export,
     handlers,
     index,
@@ -81,6 +82,8 @@ from .schemas import (
     ChatRequest,
     DeckCreateRequest,
     DeckUpdateRequest,
+    ExplainRequest,
+    MarkdownCreateRequest,
     PodcastCreateRequest,
     TutorSessionRequest,
     ZoteroAutoImportRequest,
@@ -93,7 +96,11 @@ MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 MAX_SNIP_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_DIAGRAM_SOURCE_CHARS = 20_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-MEDIA_TYPES = {"pdf": "application/pdf", "epub": "application/epub+zip"}
+MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "epub": "application/epub+zip",
+    "md": "text/markdown; charset=utf-8",
+}
 logger = logging.getLogger(__name__)
 
 # The EPUB reader renders book content in a same-origin frame, so the sandbox
@@ -295,6 +302,47 @@ async def create_document(
     return {"document": meta}
 
 
+@app.post("/api/documents/markdown", status_code=201)
+async def create_markdown_document(body: MarkdownCreateRequest) -> dict[str, dict]:
+    """Create a Markdown library document directly (e.g. from an AI synthesis or pasted note)."""
+
+    raw_title = body.title.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not raw_title:
+        raise HTTPException(status_code=400, detail="标题不能为空。")
+    if not raw_title.lower().endswith((".md", ".markdown")):
+        raw_title = f"{raw_title}.md"
+    if len(raw_title) > 180:
+        raw_title = raw_title[:177] + ".md"
+
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Markdown 正文不能为空。")
+    raw_bytes = (content + "\n").encode("utf-8")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="内容不能超过 60 MB。")
+
+    linked_sources = [doc_id for doc_id in dict.fromkeys(body.source_doc_ids) if store.is_valid_doc_id(doc_id)]
+    external_source: dict[str, Any] = {"provider": body.origin}
+    if linked_sources:
+        external_source["source_doc_ids"] = linked_sources
+
+    try:
+        meta = await run_in_threadpool(
+            store.create_document,
+            source_bytes=raw_bytes,
+            name=raw_title,
+            kind=body.kind,
+            fmt="md",
+            external_source=external_source,
+        )
+    except OSError as exc:
+        logger.exception("Could not store markdown note")
+        raise HTTPException(status_code=500, detail="保存 Markdown 资料失败，请重试。") from exc
+
+    handlers.enqueue_parse(meta["id"])
+    return {"document": meta}
+
+
 @app.get("/api/documents")
 async def get_documents() -> dict[str, list[dict]]:
     return {"documents": store.list_documents()}
@@ -329,6 +377,93 @@ async def get_document_file(doc_id: str) -> FileResponse:
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(meta['name'])}",
         },
     )
+
+
+@app.get("/api/documents/{doc_id}/markdown")
+async def get_markdown_document(doc_id: str) -> dict[str, Any]:
+    """Parsed section structure for interactive Markdown reading and anchored margin notes."""
+
+    try:
+        meta = store.load_document(doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
+    if meta["format"] != "md":
+        raise HTTPException(status_code=400, detail="该资料不是 Markdown 格式。")
+    source = store.source_path(doc_id, "md")
+    if not source.is_file():
+        raise HTTPException(status_code=404, detail="文档文件不存在。")
+    try:
+        raw, sections = await run_in_threadpool(
+            parsers.markdown_doc.document_sections,
+            source,
+            fallback_title=Path(meta["name"]).stem or meta["name"],
+        )
+    except parsers.ParseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    chunks = store.load_chunks(doc_id)
+    first_chunk_by_section: dict[int, str] = {}
+    for chunk in chunks:
+        sec_no = int(chunk.get("page") or 0)
+        if sec_no >= 1 and sec_no not in first_chunk_by_section:
+            first_chunk_by_section[sec_no] = str(chunk["id"])
+    for sec in sections:
+        sec["first_chunk_id"] = first_chunk_by_section.get(int(sec["section"]))
+
+    return {
+        "document": meta,
+        "raw": raw,
+        "sections": sections,
+    }
+
+
+@app.post("/api/explain")
+async def explain_passage(body: ExplainRequest, request: Request) -> dict[str, Any]:
+    """Generate a layered, anchored AI margin note (hint / expand / verify)."""
+
+    if not model_config_is_set(
+        body_api_key=body.api_key,
+        body_base_url=body.base_url,
+        header_api_key=request.headers.get("x-api-key"),
+        header_base_url=request.headers.get("x-base-url"),
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="未配置模型：请在 backend/.env 设置 OPENAI_API_KEY / OPENAI_BASE_URL，或在「API 设置」中填写。",
+        )
+
+    try:
+        document = store.load_document(body.doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="资料不存在或已被移除。") from exc
+
+    config = resolve_llm_config(
+        body_api_key=body.api_key,
+        body_base_url=body.base_url,
+        body_model=body.model,
+        header_api_key=request.headers.get("x-api-key"),
+        header_base_url=request.headers.get("x-base-url"),
+        header_model=request.headers.get("x-model"),
+    )
+    if not base_url_is_valid(config.base_url):
+        raise HTTPException(status_code=400, detail="Base URL 必须是完整的 http:// 或 https:// 地址。")
+
+    try:
+        return await explain.generate_margin_note(
+            config=config,
+            document=document,
+            mode=body.mode,
+            quote=body.quote,
+            section_text=body.section_text,
+            heading=body.heading,
+            user_note=body.user_note,
+            compare_doc_ids=body.compare_doc_ids,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="生成伴读解释失败：" + safe_error_message(exc, config.api_key),
+        ) from exc
 
 
 @app.get("/api/chunks/{chunk_id}")

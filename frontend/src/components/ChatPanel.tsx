@@ -20,6 +20,7 @@ import type {
   Chunk,
   DocumentMeta,
   MaterialKind,
+  QueuedChatPrompt,
   SnipAttachment,
 } from '../types'
 import { ChatMessage } from './ChatMessage'
@@ -30,9 +31,12 @@ interface ChatPanelProps {
   settings: ApiSettings
   snip: SnipAttachment | null
   activeChunkId: string | null
+  queuedPrompt?: QueuedChatPrompt | null
+  onPromptConsumed?: () => void
   onClearSnip: () => void
   onJump: (chunk: Chunk) => void
   onAddToBoard: (message: ChatMessageType) => void
+  onSaveAsMarkdown?: (question: string, message: ChatMessageType) => void
 }
 
 interface ToastState {
@@ -46,9 +50,12 @@ export function ChatPanel({
   settings,
   snip,
   activeChunkId,
+  queuedPrompt,
+  onPromptConsumed,
   onClearSnip,
   onJump,
   onAddToBoard,
+  onSaveAsMarkdown,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessageType[]>([])
   const [draft, setDraft] = useState('')
@@ -88,6 +95,11 @@ export function ChatPanel({
     () => new Set(selectedDocuments.map((document) => document.kind)),
     [selectedDocuments],
   )
+  const allMarkdown =
+    selectedDocuments.length > 0 &&
+    selectedDocuments.every((document) => document.format === 'md')
+  const anyMarkdown = selectedDocuments.some((document) => document.format === 'md')
+  const scopeUnit = allMarkdown ? '节' : anyMarkdown ? '页/节' : '页'
   const totalPages = selectedDocuments.reduce(
     (total, document) => total + document.pages,
     0,
@@ -150,6 +162,20 @@ export function ChatPanel({
     const timer = window.setTimeout(() => textareaRef.current?.focus(), 50)
     return () => window.clearTimeout(timer)
   }, [snip])
+
+  useEffect(() => {
+    if (!queuedPrompt) {
+      return
+    }
+    if (queuedPrompt.mode && queuedPrompt.mode !== mode) {
+      setMode(queuedPrompt.mode)
+      tutorSessionRef.current = null
+    }
+    setDraft(queuedPrompt.text)
+    onPromptConsumed?.()
+    const timer = window.setTimeout(() => textareaRef.current?.focus(), 40)
+    return () => window.clearTimeout(timer)
+  }, [mode, onPromptConsumed, queuedPrompt])
 
   const makeId = (role: 'user' | 'assistant') => {
     idCounter.current += 1
@@ -469,7 +495,7 @@ export function ChatPanel({
             <div className="mx-auto w-full max-w-[340px]">
               <p className="font-mono text-[10.5px] tabular-nums text-[#6F6F6A]">
                 {selectedDocuments.length > 0
-                  ? `${selectedDocuments.length} 份资料 · ${totalPages} 页 · ${totalChunks} 个文本片段`
+                  ? `${selectedDocuments.length} 份资料 · ${totalPages} ${scopeUnit} · ${totalChunks} 个文本片段`
                   : '0 份资料纳入问答'}
               </p>
 
@@ -539,6 +565,17 @@ export function ChatPanel({
                 onJump={onJump}
                 onCopyCard={handleCopyCard}
                 onAddToBoard={onAddToBoard}
+                onSaveAsMarkdown={
+                  onSaveAsMarkdown
+                    ? (target) => {
+                        const prev = messages
+                          .slice(0, index)
+                          .reverse()
+                          .find((item) => item.role === 'user')
+                        onSaveAsMarkdown(prev?.content ?? '', target)
+                      }
+                    : undefined
+                }
                 onReveal={revealAnswer}
                 canReveal={
                   mode === 'socratic' &&

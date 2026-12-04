@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from . import chunking, docling_pdf, epub, pymupdf_pdf
+from . import chunking, docling_pdf, epub, markdown_doc, pymupdf_pdf
 from .base import ParseError
 from .chunking import PageResult, Unit, add_text_quotes, build_chunks, merge_units
 
@@ -26,6 +26,8 @@ def pick(document_format: str) -> Any:
 
     if document_format == "epub":
         return epub
+    if document_format == "md":
+        return markdown_doc
     if document_format == "pdf":
         return docling_pdf if pdf_parser_name() == "docling" else pymupdf_pdf
     raise ParseError(f"不支持的文件格式：{document_format}")
@@ -45,6 +47,10 @@ def pdf_parser_name() -> str:
 
 
 def describe(document_format: str) -> Any:
-    """Optional format metadata (EPUB: chapter count and table of contents)."""
+    """Optional format metadata (EPUB / Markdown: section count and table of contents)."""
 
-    return getattr(epub, "describe", None) if document_format == "epub" else None
+    if document_format == "epub":
+        return getattr(epub, "describe", None)
+    if document_format == "md":
+        return getattr(markdown_doc, "describe", None)
+    return None

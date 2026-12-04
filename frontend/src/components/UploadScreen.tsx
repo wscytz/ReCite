@@ -8,7 +8,7 @@ interface UploadScreenProps {
   busy: boolean
   error: string | null
   onSelectFile: (kind: MaterialKind) => void
-  onDropFile: (file: File, kind: MaterialKind) => void
+  onDropFiles: (files: File[], kind: MaterialKind) => void
   onRequestZotero?: () => void
 }
 
@@ -16,7 +16,7 @@ export function UploadScreen({
   busy,
   error,
   onSelectFile,
-  onDropFile,
+  onDropFiles,
   onRequestZotero,
 }: UploadScreenProps) {
   const [kind, setKind] = useState<MaterialKind>('textbook')
@@ -54,9 +54,9 @@ export function UploadScreen({
     if (busy) {
       return
     }
-    const file = event.dataTransfer.files.item(0)
-    if (file) {
-      onDropFile(file, kind)
+    const files = Array.from(event.dataTransfer.files ?? [])
+    if (files.length > 0) {
+      onDropFiles(files, kind)
     }
   }
 
@@ -64,7 +64,7 @@ export function UploadScreen({
     <main className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-12">
       <div className="w-full max-w-[560px]">
         <h1 className="text-[30px] font-semibold tracking-[-0.035em] text-ink">
-          上传一份 PDF 或 EPUB
+          上传 PDF、EPUB 或 Markdown
         </h1>
         <p className="mt-3 max-w-[500px] text-[13.5px] leading-6 text-muted">
           在原文旁提问，回答会标注来源。悬停角标预览原文，点击定位对应段落。
@@ -151,10 +151,10 @@ export function UploadScreen({
                 <Upload size={18} strokeWidth={1.8} aria-hidden="true" />
               </span>
               <span className="mt-4 text-[13.5px] font-medium text-ink">
-                拖入 PDF 或 EPUB，或点击选择文件
+                拖入 PDF / EPUB / Markdown（支持多选），或点击选择文件
               </span>
               <span className="mt-1.5 text-[12px] text-muted">
-                上传后自动排队解析并建立检索索引
+                上传后自动排队解析并建立检索索引；Markdown 支持就地渐进提示、展开与对照核查
               </span>
             </>
           )}
@@ -162,7 +162,7 @@ export function UploadScreen({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#6F6F6A]">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>支持 PDF / EPUB</span>
+            <span>支持 PDF / EPUB / MD</span>
             <span aria-hidden="true">·</span>
             <span>最大 60 MB</span>
             <span aria-hidden="true">·</span>

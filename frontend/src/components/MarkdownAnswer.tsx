@@ -1,5 +1,6 @@
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
+import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { Suspense, isValidElement, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
@@ -32,6 +33,65 @@ const DeclarativeBlock = lazy(() =>
     default: module.DeclarativeBlock,
   })),
 )
+
+/**
+ * Inline-flavoured Markdown (GFM tables excluded by usage) for tight UI spots:
+ * citation excerpts, caveat bullets and self-check questions. Raw HTML is
+ * never rendered, and math goes through KaTeX just like answer bodies.
+ */
+export function InlineMarkdown({
+  content,
+  className,
+}: {
+  content: string
+  className?: string
+}) {
+  return (
+    <span className={`md-body text-[13px] leading-[1.7] text-ink ${className ?? ''}`}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+        components={{
+          p({ children }) {
+            return <span className="block last:inline">{children}</span>
+          },
+          strong({ children }) {
+            return <strong className="font-semibold text-[#111]">{children}</strong>
+          },
+          em({ children }) {
+            return <em>{children}</em>
+          },
+          code({ children, className: cls }) {
+            return (
+              <code
+                className={`${cls ?? ''} rounded bg-[#EFEFEC] px-1 py-0.5 font-mono text-[0.92em] text-[#262626]`}
+              >
+                {children}
+              </code>
+            )
+          },
+          a({ href, children }) {
+            if (href && /^https?:\/\//i.test(href)) {
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="text-accent underline underline-offset-2"
+                >
+                  {children}
+                </a>
+              )
+            }
+            return <span>{children}</span>
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </span>
+  )
+}
 
 interface MarkdownAnswerProps {
   content: string
@@ -238,6 +298,24 @@ export function MarkdownAnswer({
     hr() {
       return <hr className="my-4 border-line" />
     },
+    table({ children }) {
+      return (
+        <div className="my-3 overflow-x-auto rounded-md border border-line">
+          <table className="w-full border-collapse text-left text-[12.5px] leading-[1.6]">
+            {children}
+          </table>
+        </div>
+      )
+    },
+    thead({ children }) {
+      return <thead className="bg-[#F6F6F3] text-[#3D3D38]">{children}</thead>
+    },
+    th({ children }) {
+      return <th className="border-b border-line px-2.5 py-1.5 font-semibold">{children}</th>
+    },
+    td({ children }) {
+      return <td className="border-t border-line/70 px-2.5 py-1.5 align-top">{children}</td>
+    },
   }
 
   return (
@@ -245,7 +323,7 @@ export function MarkdownAnswer({
       className={`md-body text-[14px] text-ink ${streaming ? 'is-streaming' : ''}`}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
         components={components}
       >

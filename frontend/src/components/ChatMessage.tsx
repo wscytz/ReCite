@@ -1,4 +1,4 @@
-import { AlertCircle, Copy, LayoutDashboard, Lightbulb } from 'lucide-react'
+import { AlertCircle, Copy, FilePlus2, LayoutDashboard, Lightbulb } from 'lucide-react'
 import type {
   ApiSettings,
   ChatMessage as ChatMessageType,
@@ -16,6 +16,7 @@ interface ChatMessageProps {
   onJump: (chunk: Chunk) => void
   onCopyCard: (message: ChatMessageType) => void
   onAddToBoard: (message: ChatMessageType) => void
+  onSaveAsMarkdown?: (message: ChatMessageType) => void
   onReveal: () => void
   canReveal: boolean
 }
@@ -36,6 +37,7 @@ export function ChatMessage({
   onJump,
   onCopyCard,
   onAddToBoard,
+  onSaveAsMarkdown,
   onReveal,
   canReveal,
 }: ChatMessageProps) {
@@ -149,6 +151,17 @@ export function ChatMessage({
             <LayoutDashboard size={12} strokeWidth={1.9} aria-hidden="true" />
             加入白板
           </button>
+          {onSaveAsMarkdown ? (
+            <button
+              type="button"
+              onClick={() => onSaveAsMarkdown(message)}
+              title="将这份 AI 回答保存为资料库中的 Markdown 笔记，方便后续逐节展开或对照核查"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-[#777772] transition-colors hover:bg-[#F5F5F2] hover:text-ink"
+            >
+              <FilePlus2 size={12} strokeWidth={1.9} aria-hidden="true" />
+              存为 MD 资料
+            </button>
+          ) : null}
         </div>
       ) : null}
     </article>
