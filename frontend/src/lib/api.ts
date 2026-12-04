@@ -14,7 +14,10 @@ import type {
   Deck,
   DocumentDetail,
   DocumentMeta,
+  ExplainMode,
+  ExplainResponse,
   IntegrationsStatus,
+  MarkdownDocumentPayload,
   MaterialKind,
   PodcastDetail,
   PodcastSummary,
@@ -139,6 +142,75 @@ export async function fetchDocumentBytes(docId: string, signal?: AbortSignal): P
     throw new ApiError(await extractError(response), response.status)
   }
   return response.arrayBuffer()
+}
+
+export async function fetchMarkdownDocument(
+  docId: string,
+  signal?: AbortSignal,
+): Promise<MarkdownDocumentPayload> {
+  const response = await fetch(
+    `${API_BASE}/api/documents/${encodeURIComponent(docId)}/markdown`,
+    { signal },
+  )
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as MarkdownDocumentPayload
+}
+
+export async function createMarkdownDocument(payload: {
+  title: string
+  content: string
+  kind?: MaterialKind
+  source_doc_ids?: string[]
+  origin?: 'ai_note' | 'manual'
+}): Promise<DocumentMeta> {
+  const response = await fetch(`${API_BASE}/api/documents/markdown`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  const body = (await response.json()) as DocumentResponse
+  return body.document
+}
+
+export async function explainPassage(
+  payload: {
+    doc_id: string
+    section: number
+    quote: string
+    section_text?: string
+    heading?: string
+    mode: ExplainMode
+    user_note?: string
+    compare_doc_ids?: string[]
+  },
+  settings: ApiSettings,
+  signal?: AbortSignal,
+): Promise<ExplainResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (settings.apiKey.trim()) {
+    headers['X-API-Key'] = settings.apiKey.trim()
+  }
+  if (settings.baseUrl.trim()) {
+    headers['X-Base-URL'] = settings.baseUrl.trim()
+  }
+  if (settings.model.trim()) {
+    headers['X-Model'] = settings.model.trim()
+  }
+  const response = await fetch(`${API_BASE}/api/explain`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (!response.ok) {
+    throw new ApiError(await extractError(response), response.status)
+  }
+  return (await response.json()) as ExplainResponse
 }
 
 export async function fetchStatus(): Promise<ServerStatus> {

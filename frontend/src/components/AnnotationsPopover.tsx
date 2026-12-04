@@ -251,7 +251,9 @@ export function AnnotationsPopover({
                 {annotations.length === 0
                   ? activeDoc.format === 'pdf'
                     ? '暂无标注。可按 H 在页面拖拽框选高亮，或收藏任意 AI 引用。'
-                    : '暂无标注。点击 AI 引用跳转后，可在此一键保存为持久标注。'
+                    : activeDoc.format === 'md'
+                      ? '暂无标注。划选段落可保存高亮，或将 AI 伴读边注钉到对应小节。'
+                      : '暂无标注。点击 AI 引用跳转后，可在此一键保存为持久标注。'
                   : '没有匹配的标注。'}
               </div>
             ) : (
@@ -283,7 +285,11 @@ export function AnnotationsPopover({
                               className="h-2 w-2 rounded-full bg-[#EAB308]"
                               aria-hidden="true"
                             />
-                            {item.page !== null ? `第 ${item.page} 页` : 'EPUB 定位'}
+                            {item.page !== null
+                              ? activeDoc.format === 'md'
+                                ? `第 ${item.page} 节`
+                                : `第 ${item.page} 页`
+                              : 'EPUB 定位'}
                           </span>
                           <span className="text-[10px] text-muted">点击跳到原文</span>
                         </div>

@@ -227,7 +227,9 @@ export function DocumentLibrary({
                                 失败
                               </span>
                             ) : null}
-                            {document.status === 'ready' ? `${document.pages} 页` : null}
+                            {document.status === 'ready'
+                              ? `${document.pages} ${document.format === 'md' ? '节' : '页'}`
+                              : null}
                           </span>
                         </button>
 

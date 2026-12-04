@@ -55,12 +55,12 @@ cd frontend && npm run typecheck && npm run test && npm run build
 ### 2. 文档元数据与资料类型
 
 - 文档元数据关键字段：`id`、`name`、`kind`、`format`、`pages`、`chunk_count`、`size`、`created_at`、`status`、`error`。
-- `kind` 只允许 `textbook` / `reference`，缺失时按 `textbook` 兼容读取。`format` 只允许 `pdf` / `epub`。
+- `kind` 只允许 `textbook` / `reference`，缺失时按 `textbook` 兼容读取。`format` 只允许 `pdf` / `epub` / `md`。
 - `status` 取 `queued`（已入队）→ `parsing`（解析中）→ `ready`；失败为 `failed`，原因写入 `error`。只有 `ready` 的资料参与问答与检索。
 - 颜色契约：
   - `textbook` → 引用角标与高亮框 `#2563EB`（蓝）
   - `reference` → 引用角标与高亮框 `#D97706`（琥珀橙）
-- 原始文件保存为每个文档目录下的 `source.pdf` / `source.epub`。
+- 原始文件保存为每个文档目录下的 `source.pdf` / `source.epub` / `source.md`。
 - 存储只有嵌入式本地文件：SQLite + LanceDB。不要引入需要单独部署的数据库服务。
 - 资料库的“勾选”决定检索范围；“当前展示”是独立状态。点击跨文档引用时必须自动切换展示文档、保留聊天记录并定位高亮。
 
@@ -111,6 +111,8 @@ citations → delta* → (error?) → done
 - 每条 Chunk 的定位信息按 W3C Web Annotation Data Model 的 selector 组织，存 SQLite `chunks.selectors_json`；用户手动高亮存 `annotations` 表，整条注解 JSON 原样保存。
 - PDF：`FragmentSelector`（`page=N`，`conformsTo` RFC 3778）+ `SVGSelector`（viewBox `0 0 1000 1000` 的归一化矩形）。
 - EPUB：`FragmentSelector`（`epubcfi(...)`，`conformsTo` EPUB CFI 规范）。
+- Markdown：`FragmentSelector`（`section=N` 或 `section=N;line=S-E`，`conformsTo` `urn:recite:markdown-section`）；`page` 对应 1 基小节序号。大表格切片必须在每个分块重复表头与分隔行，代码块不拆断，代码块内的 `#` 不得误判为标题。
+- 伴读边注（`POST /api/explain`）支持 `hint` / `expand` / `verify` 三种分层模式；`verify` 对照检索时必须排除当前文档自身、仅引用库内其他已就绪资料；结果由用户显式确认才钉入 SQLite `annotations` 或转待审复习卡，禁止自动写入。
 - **每条定位都必须冗余保存 `TextQuoteSelector`**（`exact` + `prefix` + `suffix`）；CFI 或版面失效时，前端用引文在章节内重新定位高亮。
 - `PATCH /api/documents/{id}/annotations/{annotation_id}` 只更新 `body` 与 `motivation`（保留 `target` 与 `created`）。前端渲染 `SVGSelector` 时必须严格解析归一化 `<rect>` 坐标并用普通 React 元素叠加，**禁止**注入原始 SVG 或使用 `dangerouslySetInnerHTML`；从标注「加入复习」只能创建 `pending` 卡片。
 - 不要给不同格式各建一套互不兼容的标注结构。

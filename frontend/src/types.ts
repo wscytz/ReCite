@@ -1,7 +1,7 @@
 export type BBox = [number, number, number, number]
 
 export type MaterialKind = 'textbook' | 'reference'
-export type DocumentFormat = 'pdf' | 'epub'
+export type DocumentFormat = 'pdf' | 'epub' | 'md'
 export type DocumentStatus = 'queued' | 'parsing' | 'indexing' | 'ready' | 'failed'
 export type IndexState = 'none' | 'fts' | 'vector'
 export type ContextState = 'none' | 'queued' | 'generating' | 'ready' | 'failed'
@@ -20,12 +20,56 @@ export interface Chunk {
 export type CitationMap = Record<string, Chunk>
 
 export interface ExternalSource {
-  provider: 'zotero'
-  attachment_key: string
+  provider: 'zotero' | 'ai_note' | 'manual'
+  attachment_key?: string
   parent_key?: string | null
   link_mode?: string
   /** True when the document was brought in by the opt-in Zotero auto-import. */
   auto?: boolean
+  /** Source document IDs when this Markdown note was compiled from library docs. */
+  source_doc_ids?: string[]
+}
+
+export interface MarkdownSection {
+  section: number
+  level: number
+  title: string
+  breadcrumb: string
+  line_start: number
+  line_end: number
+  markdown: string
+  first_chunk_id?: string | null
+}
+
+export interface MarkdownDocumentPayload {
+  document: DocumentMeta
+  raw: string
+  sections: MarkdownSection[]
+}
+
+export type ExplainMode = 'hint' | 'expand' | 'verify'
+export type ExplainVerdict = 'supported' | 'partial' | 'caution' | 'conflict' | 'unverified'
+
+export interface ExplainLayer {
+  title: string
+  body: string
+}
+
+export interface ExplainResponse {
+  mode: ExplainMode
+  verdict: ExplainVerdict | null
+  summary: string
+  layers: ExplainLayer[]
+  caveats: string[]
+  check_question: string | null
+  citations: CitationMap
+  compared_docs: string[]
+}
+
+export interface QueuedChatPrompt {
+  id: number
+  text: string
+  mode?: ChatMode
 }
 
 export interface DocumentMeta {

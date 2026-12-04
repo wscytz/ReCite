@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { Loader2, X } from 'lucide-react'
 import {
+  createMarkdownDocument,
   deleteDocument,
   fetchChunk,
   fetchReviewSummary,
@@ -12,6 +13,7 @@ import {
 } from './lib/api'
 import { firstChunkIdOnPage, parseReaderLink } from './lib/deeplink'
 import type { ReaderLink } from './lib/deeplink'
+import { suggestMarkdownNoteTitle } from './lib/markdownDoc'
 import {
   loadApiSettings,
   loadLastDocumentId,
@@ -24,6 +26,10 @@ import { PdfViewer } from './components/PdfViewer'
 // The EPUB engine (foliate-js + zip) loads only for EPUB documents.
 const EpubViewer = lazy(() =>
   import('./components/EpubViewer').then((module) => ({ default: module.EpubViewer })),
+)
+// The Markdown reader (react-markdown + GFM + KaTeX) loads only for .md documents.
+const MarkdownViewer = lazy(() =>
+  import('./components/MarkdownViewer').then((module) => ({ default: module.MarkdownViewer })),
 )
 // React Flow and ELK are only needed when the whiteboard opens.
 const BoardDialog = lazy(() =>
@@ -47,6 +53,7 @@ import type {
   DocumentMeta,
   HighlightTarget,
   MaterialKind,
+  QueuedChatPrompt,
   SnipAttachment,
 } from './types'
 
@@ -74,6 +81,8 @@ export default function App() {
   const [podcastOpen, setPodcastOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [zoteroOpen, setZoteroOpen] = useState(false)
+  // A prompt handed over from the Markdown reader (margin note → chat panel).
+  const [queuedChatPrompt, setQueuedChatPrompt] = useState<QueuedChatPrompt | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
@@ -209,10 +218,13 @@ export default function App() {
     const looksSupported =
       file.type === 'application/pdf' ||
       file.type === 'application/epub+zip' ||
+      file.type === 'text/markdown' ||
       lowerName.endsWith('.pdf') ||
-      lowerName.endsWith('.epub')
+      lowerName.endsWith('.epub') ||
+      lowerName.endsWith('.md') ||
+      lowerName.endsWith('.markdown')
     if (!looksSupported) {
-      const message = '请选择 PDF 或 EPUB 文件。'
+      const message = '请选择 PDF、EPUB 或 Markdown（.md）文件。'
       if (activeDocument) {
         setNotice(message)
       } else {
@@ -263,12 +275,140 @@ export default function App() {
   }
 
   const handleFileInput = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.item(0) ?? null
+    const files = Array.from(event.target.files ?? [])
     event.target.value = ''
-    if (file) {
-      void handleFile(file, pendingUploadKind.current)
+    if (files.length > 1) {
+      void handleFiles(files, pendingUploadKind.current)
+    } else {
+      const file = files[0]
+      if (file) {
+        void handleFile(file, pendingUploadKind.current)
+      }
     }
   }
+
+  const handleFiles = async (files: File[], kind: MaterialKind) => {
+    if (busy || files.length === 0) {
+      return
+    }
+    setUploadError(null)
+    setNotice(null)
+    setBusy(true)
+    const uploaded: DocumentMeta[] = []
+    const failures: string[] = []
+    for (const file of files) {
+      const lowerName = file.name.toLowerCase()
+      const okType =
+        file.type === 'application/pdf' ||
+        file.type === 'application/epub+zip' ||
+        file.type === 'text/markdown' ||
+        lowerName.endsWith('.pdf') ||
+        lowerName.endsWith('.epub') ||
+        lowerName.endsWith('.md') ||
+        lowerName.endsWith('.markdown')
+      if (!okType) {
+        failures.push(`${file.name}：不支持的格式`)
+        continue
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        failures.push(`${file.name}：超过 60 MB`)
+        continue
+      }
+      try {
+        const meta = await uploadDocument(file, kind)
+        knownDocumentIdsRef.current.add(meta.id)
+        uploaded.push(meta)
+      } catch (error) {
+        failures.push(
+          `${file.name}：${error instanceof Error && error.message ? error.message : '上传失败'}`,
+        )
+      }
+    }
+    if (uploaded.length > 0) {
+      const uploadedIds = new Set(uploaded.map((item) => item.id))
+      setDocuments((current) => [
+        ...uploaded,
+        ...current.filter((document) => !uploadedIds.has(document.id)),
+      ])
+      setSelectedDocumentIds((current) => {
+        const next = new Set(current)
+        for (const item of uploaded) {
+          next.add(item.id)
+        }
+        return next
+      })
+      const newest = uploaded[uploaded.length - 1]
+      setActiveDocumentId(newest.id)
+      setHighlight(null)
+      saveLastDocumentId(newest.id)
+    }
+    setBusy(false)
+    if (failures.length > 0 && uploaded.length === 0) {
+      const msg = failures.join('；')
+      if (activeDocument) {
+        setNotice(msg)
+      } else {
+        setUploadError(msg)
+      }
+    } else if (failures.length > 0) {
+      setNotice(`已导入 ${uploaded.length} 份资料；部分失败：${failures.join('；')}`)
+    } else if (uploaded.length > 1) {
+      setNotice(`已批量导入 ${uploaded.length} 份资料，正在后台解析。`)
+    }
+  }
+
+  const handleSaveAnswerAsMarkdown = useCallback(
+    async (question: string, message: ChatMessageType) => {
+      const title = suggestMarkdownNoteTitle(question, message.content)
+      const sourceDocIds = [
+        ...new Set(Object.values(message.citations).map((chunk) => chunk.doc_id)),
+      ]
+      const citedEntries = Object.entries(message.citations)
+      const sourceSection =
+        citedEntries.length > 0
+          ? '\n\n## 参考出处\n\n' +
+            citedEntries
+              .map(([key, chunk]) => {
+                const heading = chunk.heading ? ` · ${chunk.heading}` : ''
+                return `- [${key}] 《${chunk.doc_name}》第 ${chunk.page} 页/节${heading}`
+              })
+              .join('\n')
+          : ''
+      const body = question.trim()
+        ? `# ${title.replace(/\.md$/i, '')}\n\n> 问题：${question.trim()}\n\n${message.content.trim()}${sourceSection}`
+        : `${message.content.trim()}${sourceSection}`
+      try {
+        const meta = await createMarkdownDocument({
+          title,
+          content: body,
+          kind: 'reference',
+          source_doc_ids: sourceDocIds,
+          origin: 'ai_note',
+        })
+        knownDocumentIdsRef.current.add(meta.id)
+        setDocuments((current) => [
+          meta,
+          ...current.filter((document) => document.id !== meta.id),
+        ])
+        setSelectedDocumentIds((current) => {
+          const next = new Set(current)
+          next.add(meta.id)
+          return next
+        })
+        setActiveDocumentId(meta.id)
+        setHighlight(null)
+        saveLastDocumentId(meta.id)
+        setNotice(`已将回答存为资料库 Markdown《${meta.name}》，可直接逐节提示、展开或核查。`)
+      } catch (error) {
+        setNotice(
+          error instanceof Error && error.message
+            ? error.message
+            : '存为 Markdown 资料失败，请重试。',
+        )
+      }
+    },
+    [],
+  )
 
   const handleSaveSettings = (nextSettings: ApiSettings) => {
     setSettings(nextSettings)
@@ -576,6 +716,33 @@ export default function App() {
                   onReparseDocument={handleReparseDocument}
                 />
               </Suspense>
+            ) : activeDocument.format === 'md' ? (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2.5">
+                    <Loader2 size={18} className="animate-spin text-[#8B8B86]" aria-hidden="true" />
+                    <span className="text-[12.5px] text-muted">正在加载 Markdown 阅读器…</span>
+                  </div>
+                }
+              >
+                <MarkdownViewer
+                  document={activeDocument}
+                  documents={documents}
+                  selectedDocumentIds={selectedDocumentIds}
+                  busy={busy}
+                  highlight={highlight}
+                  settings={settings}
+                  onSelectDocument={handleSelectDocument}
+                  onToggleDocument={handleToggleDocument}
+                  onRequestAdd={openFilePicker}
+                  onRequestZotero={() => setZoteroOpen(true)}
+                  onJump={handleJump}
+                  onNotice={setNotice}
+                  onDeleteDocument={handleDeleteDocument}
+                  onReparseDocument={handleReparseDocument}
+                  onSendToChat={(prompt) => setQueuedChatPrompt({ ...prompt, id: Date.now() })}
+                />
+              </Suspense>
             ) : (
               <PdfViewer
                 document={activeDocument}
@@ -602,9 +769,12 @@ export default function App() {
               settings={settings}
               snip={snip}
               activeChunkId={highlight?.chunk.id ?? null}
+              queuedPrompt={queuedChatPrompt}
+              onPromptConsumed={() => setQueuedChatPrompt(null)}
               onClearSnip={handleClearSnip}
               onJump={handleJump}
               onAddToBoard={handleAddToBoard}
+              onSaveAsMarkdown={handleSaveAnswerAsMarkdown}
             />
           </aside>
         </main>
@@ -613,8 +783,12 @@ export default function App() {
           busy={busy}
           error={uploadError}
           onSelectFile={(kind) => openFilePicker(kind)}
-          onDropFile={(file, kind) => {
-            void handleFile(file, kind)
+          onDropFiles={(files, kind) => {
+            if (files.length > 1) {
+              void handleFiles(files, kind)
+            } else if (files[0]) {
+              void handleFile(files[0], kind)
+            }
           }}
           onRequestZotero={() => setZoteroOpen(true)}
         />
@@ -623,7 +797,8 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf,application/epub+zip,.epub"
+        accept="application/pdf,.pdf,application/epub+zip,.epub,text/markdown,.md,.markdown"
+        multiple
         className="hidden"
         onChange={handleFileInput}
       />
