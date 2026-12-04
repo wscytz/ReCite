@@ -35,6 +35,7 @@ import { zoteroUrlForDocument } from '../lib/integrations'
 import { cropPdfCanvas, extractPageText } from '../lib/snip'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
 import { AnnotationsPopover } from './AnnotationsPopover'
+import { ObsidianExportButton } from './ObsidianExportButton'
 import { DocumentLibrary } from './DocumentLibrary'
 import { PdfAnnotationComposer, PdfAnnotationInspector } from './PdfAnnotationBar'
 import type { AnnotationDraft } from './PdfAnnotationBar'
@@ -921,6 +922,8 @@ export function PdfViewer({
             onDeleteAnnotation={removeAnnotation}
             onAddCard={addCard}
           />
+
+          <ObsidianExportButton docId={document.id} onNotice={onNotice} />
 
           <button
             type="button"

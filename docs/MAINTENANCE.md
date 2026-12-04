@@ -101,6 +101,7 @@ git reset --hard <good-sha>
 - [ ] 在 `backend/.env` 配置 `TTS_MODEL`（及 TTS 服务）并确认 `ffmpeg` 可用；点顶部「播客」选资料生成一期：应出现脚本、播放器与逐句字幕；点字幕应跳转到对应秒，音频总时长应约等于各条时长加 400ms 停顿之和。
 - [ ] 删除播客后 `GET /api/podcasts` 不再列出，`backend/data/podcasts/<id>.mp3` 应被删除；脚本与时间轴在 SQLite 备份中保留。
 - [ ] 打开「从本机 Zotero 导入」，打开「自动导入新保存的文献」开关：应提示把库里现有附件记为已知，资料库不应多出任何旧文献。在 Zotero 里新存一篇 PDF，20 秒内顶部应提示「已从 Zotero 自动导入」，资料库出现它并开始解析；再存一篇后点「立即检查」应立刻导入。关掉开关后新存的文献不再进来，已导入的资料保留。Zotero 未运行时开关应不可打开，已开启时对话框显示未连上的原因且其他功能不受影响。
+- [ ] 在 `backend/.env` 设置 `OBSIDIAN_EXPORT_DIR` 指向一个空目录并重启；给一份资料加一条标注后点工具栏「Obsidian」：应生成 `jsr-<doc_id>.md`，Frontmatter 含 `jsr_doc_id` 与阅读器链接，正文含引文、备注、卡片与「回到原文」；再点一次不新增文件。在目录里放一个同名的无标记文件，导出应被拒绝且原文件不变；清空配置后按钮消失。
 - [ ] 刷新页面：资料库与 API 设置仍在。
 - [ ] 开发者工具 Network 中 PDF worker、CMap、字体、WASM 都来自本机 `/pdfjs/`；页面响应头带 `Content-Security-Policy`。
 

@@ -69,6 +69,14 @@ export interface AnkiBridgeStatus {
 export interface IntegrationsStatus {
   zotero: ZoteroBridgeStatus
   anki: AnkiBridgeStatus
+  obsidian: ObsidianExportStatus
+}
+
+export interface ObsidianExportStatus {
+  configured: boolean
+  available: boolean
+  dir: string | null
+  reason: string | null
 }
 
 export interface ZoteroAttachmentItem {

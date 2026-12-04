@@ -11,6 +11,7 @@ import { findQuoteRange } from '../lib/textQuote'
 import type { QuoteAnchor } from '../lib/textQuote'
 import { useDocumentAnnotations } from '../lib/useDocumentAnnotations'
 import { AnnotationsPopover } from './AnnotationsPopover'
+import { ObsidianExportButton } from './ObsidianExportButton'
 import { DocumentLibrary } from './DocumentLibrary'
 import type { Chunk, DocumentMeta, HighlightTarget, MaterialKind, TocEntry } from '../types'
 
@@ -498,6 +499,8 @@ export function EpubViewer({
             onDeleteAnnotation={removeAnnotation}
             onAddCard={addCard}
           />
+
+          <ObsidianExportButton docId={document.id} onNotice={onNotice} />
 
           <div ref={tocRootRef} className="relative">
             <button

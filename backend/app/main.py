@@ -40,6 +40,7 @@ from . import (
     export,
     handlers,
     jobs,
+    obsidian,
     parsers,
     podcast,
     podcasts,
@@ -770,7 +771,32 @@ async def integrations_status() -> dict[str, Any]:
     return {
         "zotero": zotero_state,
         "anki": anki_state,
+        "obsidian": obsidian.describe(),
     }
+
+
+@app.get("/api/integrations/obsidian")
+async def obsidian_status() -> dict[str, Any]:
+    """Whether the optional, isolated Obsidian export folder is configured."""
+
+    return obsidian.describe()
+
+
+@app.post("/api/documents/{doc_id}/export/obsidian")
+async def export_document_to_obsidian(doc_id: str) -> dict[str, Any]:
+    """Write this document's annotations and cards into OBSIDIAN_EXPORT_DIR only."""
+
+    try:
+        return await run_in_threadpool(obsidian.export_document, doc_id)
+    except store.DocumentNotFound as exc:
+        raise HTTPException(status_code=404, detail="文档不存在。") from exc
+    except obsidian.ObsidianDisabled as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except obsidian.ObsidianConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError:
+        logger.exception("Could not write the Obsidian export")
+        raise HTTPException(status_code=500, detail="写入 Obsidian 导出目录失败，请检查权限。")
 
 
 @app.get("/api/integrations/zotero/items")
