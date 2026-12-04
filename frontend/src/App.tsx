@@ -3,12 +3,15 @@ import type { ChangeEvent } from 'react'
 import { Loader2, X } from 'lucide-react'
 import {
   deleteDocument,
+  fetchChunk,
   fetchReviewSummary,
   fetchStatus,
   listDocuments,
   reparseDocument,
   uploadDocument,
 } from './lib/api'
+import { firstChunkIdOnPage, parseReaderLink } from './lib/deeplink'
+import type { ReaderLink } from './lib/deeplink'
 import {
   loadApiSettings,
   loadLastDocumentId,
@@ -74,6 +77,9 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pendingUploadKind = useRef<MaterialKind>('textbook')
   const highlightNonce = useRef(0)
+  // A deep link (?doc=&chunk=&page=) is read once at start and consumed as
+  // soon as the library has loaded, so a reload does not jump again.
+  const pendingLink = useRef<ReaderLink | null>(parseReaderLink(window.location.search))
 
   const activeDocument =
     documents.find((document) => document.id === activeDocumentId) ?? null
@@ -89,7 +95,9 @@ export default function App() {
         setDocuments(availableDocuments)
         if (availableDocuments.length > 0) {
           const lastDocumentId = loadLastDocumentId()
+          const linkedDocumentId = pendingLink.current?.docId
           const initialDocument =
+            availableDocuments.find((document) => document.id === linkedDocumentId) ??
             availableDocuments.find((document) => document.id === lastDocumentId) ??
             availableDocuments[0]
           setActiveDocumentId(initialDocument.id)
@@ -315,6 +323,32 @@ export default function App() {
     },
     [documents],
   )
+
+  useEffect(() => {
+    const link = pendingLink.current
+    if (!link || booting || documents.length === 0) {
+      return
+    }
+    pendingLink.current = null
+    window.history.replaceState(window.history.state, '', window.location.pathname)
+
+    if (!documents.some((document) => document.id === link.docId)) {
+      setNotice('这条链接指向的资料已不在资料库中。')
+      return
+    }
+    // The document itself is opened on first load; a chunk or page narrows it
+    // down through the same highlight path a citation uses.
+    const chunkId =
+      link.chunkId ?? (link.page ? firstChunkIdOnPage(link.docId, link.page) : null)
+    if (!chunkId) {
+      return
+    }
+    void fetchChunk(chunkId)
+      .then(handleJump)
+      .catch(() => {
+        // The page stays open; there is just nothing on it to highlight.
+      })
+  }, [booting, documents, handleJump])
 
   const handleOpenBoard = useCallback(() => {
     setBoardSeed(null)
