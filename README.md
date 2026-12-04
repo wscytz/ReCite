@@ -2,7 +2,7 @@
 
 本地运行的「分栏溯源阅读器」，也是个人 AI 学习助手的阅读与检索主干：左侧读 PDF 或 EPUB 原文，右侧向 AI 提问；回答中的 `[c1]` 角标可以悬停预览原文，点击后跨资料切换并高亮原始段落或 EPUB CFI 位置。
 
-当前版本（0.4.2）在引用闭环与学习闭环之上，已加入 Phase 3 的上下文检索、可选重排、空间白板与双人播客，以及 Phase 4 的 Zotero 本机导入与自动导入、AnkiConnect 手动推卡、MCP 回原文链接、Obsidian 隔离导出与多格式导出。
+当前版本（0.4.3）在引用闭环与学习闭环之上，包含 Phase 3 的上下文检索、可选重排、空间白板与双人播客，Phase 4 的 Zotero 本机导入与自动导入、AnkiConnect 手动推卡、MCP 回原文链接、Obsidian 隔离导出与多格式导出，以及基于 Tauri v2 + 受管 `uv` 运行时的桌面薄壳封装。
 
 ## 命名与兼容标识
 
@@ -16,6 +16,14 @@
 
 这些是技术标识；界面、文档与新建的 Anki 内容使用 ReCite。
 
+## 0.4 版做了什么
+
+- **Zotero 本机导入与可选自动导入**：通过本机 `127.0.0.1:23119` 导入 `imported_file` / `imported_url` / `linked_file` 附件（严格路径与符号链接校验、只读），可选开启「新存文献自动导入」（严格以开启时刻为基线）；导入后的 PDF 支持 `zotero://open-pdf` 按页跳回。
+- **AnkiConnect 手动推卡**：在「复习 → 统计」显式推送已启用卡片到本机 AnkiConnect（`8765`），按 `jsr::card::<card_id>` 幂等更新，不改写本地 FSRS 日志。
+- **Obsidian 隔离导出**：配置 `OBSIDIAN_EXPORT_DIR` 后按资料一键导出 `jsr-<doc_id>.md`（含 YAML Frontmatter、回跳链接与防覆盖标记），绝不读写目录之外的任何文件。
+- **深链接与多格式导出**：支持 `?doc=&chunk=&page=` 回原文深链接（PDF 页码与 EPUB 章节）；MCP 结果附带 `reader_url` 与 `zotero_url`（纯本地检索，不发网络请求）；新增标注 Markdown 与单事务全量 `library.json` 导出。
+- **桌面壳与收束加固**：提供 Tauri v2 薄壳 + 受管 `uv` 运行时（macOS 14+ Apple Silicon）及全端矢量图标；0.4.3 修复桌面 `.env` 路径、旧版并发导入安全、请求自定义 `base_url` 凭据隔离、`/index.html` CSP 补全与多项前后端生命周期边界问题。
+
 ## 0.3 版做了什么
 
 - **声明式组件**：回答里的 ```chart、```compare、```quiz 围栏按固定 JSON schema 校验后交给本地组件渲染；统计图用 ECharts 按需加载，非法数据只显示校验错误与原始源码，不会抛错或渲染半成品。
@@ -23,8 +31,8 @@
 - **可选重排**：配置 Jina / Cohere 兼容的 `/rerank` 接口后，检索先召回 Top-30，再精排取 Top-6；未配置、超时或报错时自动回退原召回顺序。
 - **空间白板**：从任意回答点「加入白板」，把回答要点与本轮引用生成概念卡和原文卡；画布用 React Flow 拖拽、连线，ELK 自动布局，节点文本与来源卡可编辑并自动保存。白板存 SQLite，来源卡可跳回原文。
 - **双人播客**：选资料生成一期双人对谈；脚本是严格 JSON（含行式降级），逐条 TTS 后由 ffmpeg 以 44.1kHz 单声道拼接，说话人之间插入 400ms 停顿并做响度归一化；每句台词带毫秒时间轴，播放器字幕随音频高亮、点击定位。
-- **备份与导出**：卡片可导出为 Markdown；标注可导出为带引文与回跳链接的 Markdown；全量学习数据可导出为一份可读 JSON；配置 `OBSIDIAN_EXPORT_DIR` 后还可把某份资料的标注与关联卡片一键写成带 YAML 元数据的 Obsidian 笔记；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB；已启用卡片还可导出 Anki `.apkg`。
-- **MCP Server**：通过 stdio 向支持 MCP 的客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。每条结果带 `reader_url`，在浏览器打开即直达原文页并高亮；从 Zotero 导入的 PDF 另带 `zotero_url`。
+- **备份与导出**：卡片可导出为 Markdown 与 Anki `.apkg`；完整备份用 SQLite 在线备份 API 生成一致性快照，包含 `app.db` 与原始资料，排除可重建的 LanceDB。
+- **MCP Server**：通过 stdio 向支持 MCP 的客户端暴露检索、原文、卡片与薄弱点；只读，`create_card` 只建待审卡片。
 
 - **交互实验沙箱**：回答里的 ```artifact 围栏由本地渲染为隔离 iframe（只开 `allow-scripts`）；模型 HTML 不进入主页面 DOM，包装文档带零外联 CSP，链接与表单被拦截，ResizeObserver 回传高度由父页面校验并限制在 120–900px。
 
@@ -179,7 +187,7 @@
 
 ### 备份与导出
 
-- 「复习 → 统计」提供两个只读下载：
+- 「复习 → 统计」提供五个只读下载：
   - 下载卡片 Markdown：按待审 / 已启用 / 已暂停分组，包含正反面、来源与下次到期；
   - 下载完整备份 `.zip`：用 SQLite 在线备份 API 生成一致性快照，包含 `app.db`、`docs/` 原始文件、`manifest.json` 与恢复说明；`lancedb/` 不进包，启动时会自动重建。
   - 下载 Anki 卡片 `.apkg`：默认导出已启用卡片的正面、背面与来源；GUID 固定为卡片 id，重复导入不会重复建卡；FSRS 调度状态留在本应用，Anki 会按新卡处理。
@@ -222,9 +230,13 @@
 justasimple-reader/
 ├── start.sh                    # 构建前端，启动 API + 解析 Worker
 ├── dev.sh                      # 开发模式：Vite + FastAPI + Worker
-├── check.sh                    # 回归门禁：后端测试 + 依赖一致性 + 前端类型/构建
+├── check.sh                    # 回归门禁：后端 pytest + uv pip check + 前端 typecheck/build/vitest + OCR 测试
+├── doctor.sh                   # 后台能力与外部桥接只读自检
+├── desktop.sh                  # Tauri 桌面壳调试 / 暂存 / 打包脚本
+├── LICENSE                     # Apache-2.0
 ├── AGENTS.md                   # 不可破坏的契约与迭代纪律
 ├── docs/MAINTENANCE.md         # 维护、回滚与手动回归手册
+├── src-tauri/                  # 可选桌面薄壳（Tauri v2 + 受管 uv 运行时 + 矢量图标构建）
 ├── backend/
 │   ├── pyproject.toml          # 依赖真相源（API 依赖 / dev 组 / worker 组）
 │   ├── uv.lock
@@ -246,7 +258,7 @@ justasimple-reader/
 │       ├── boards.py           # 空间白板图校验与存取
 │       ├── podcast.py          # 播客脚本解析、TTS 与 ffmpeg 音频流水线
 │       ├── podcasts.py         # 播客持久化与 Worker 生成编排
-│       ├── export.py           # 备份 zip 与卡片 Markdown 导出
+│       ├── export.py           # 备份 zip、卡片/标注 Markdown、Anki .apkg 与全量 library.json 导出
 │       ├── mcp_server.py       # MCP stdio 工具（只读 + 待审卡片；结果带 reader_url / zotero_url）
 │       ├── zotero.py           # Zotero 本地 API 桥接：路径解析、跳回链接、附件扫描
 │       ├── zotero_sync.py      # Zotero 导入路径与「新存文献自动导入」（可选开关）
@@ -282,30 +294,32 @@ justasimple-reader/
 
 ## 桌面应用（可选）
 
-macOS 上可以打成独立窗口的应用，不再依赖浏览器标签页：
+macOS（14.0+ Apple Silicon）上可以打成独立窗口的应用，不再依赖浏览器标签页：
 
 ```bash
-./desktop.sh dev     # 调试壳：直接使用仓库的 backend/.venv 与 backend/data
+./desktop.sh dev     # 调试壳：需先构建 frontend/dist，运行时复用仓库的 backend/.venv 与 backend/data
 ./desktop.sh build   # 构建 .app / .dmg（会先构建前端、暂存运行时）
 ```
 
-产物在 `src-tauri/target/release/bundle/macos/`。桌面壳只做三件事：首次启动在应用数据目录准备运行环境、拉起本地 API 与 Worker、退出时优雅停掉它们；PDF/EPUB 仍由 FastAPI 提供页面，壳内加载 `http://127.0.0.1:8000`。
+产物在 `src-tauri/target/release/bundle/macos/`。桌面壳只做三件事：启动时检查受管 Python 环境、拉起本地 API 与 Worker、退出时优雅停掉它们（超时升级强杀）；PDF/EPUB 仍由 FastAPI 提供页面，壳内加载 `http://127.0.0.1:8000`。
 
-- 安装包不包含 Python、Docling 或 PaddleOCR，只带后端源码、`uv` 二进制和构建好的前端；首次启动执行一次 `uv sync --frozen`（需要联网，之后走 uv 缓存）。
+- 构建桌面包除 Node 与 uv 外，还需要本机安装 Rust 工具链与 `cargo-tauri`（`cargo install tauri-cli`）。
+- 安装包不包含 Python、Docling 或 PaddleOCR，只带后端源码、`uv` 二进制和构建好的前端；每次启动执行 `uv sync --frozen --no-dev` 对齐受管环境（首次启动需要联网下载依赖与默认 `worker` 组，之后命中本地缓存秒级完成；`uv.lock` 当前仅含 macOS 14+ Apple Silicon 轮子）。
 - 应用数据目录（macOS `~/Library/Application Support/ReCite/`，Windows `%APPDATA%\ReCite\`）：
-  - `data/`：资料库（`app.db`、`docs/`、`lancedb/`）；
+  - `data/`：资料库（`app.db`、`docs/`、`lancedb/`、`podcasts/`）；
   - `runtime/venv/`：uv 管理的 Python 环境；
   - `logs/`：`api.log`、`worker.log`、`runtime.log`；
-  - `.env`：模型与桥接配置（首次启动会生成注释模板）。
+  - `.env`：模型与桥接配置（首次启动会生成注释模板，桌面壳通过 `READER_ENV_FILE` 交给 API 与 Worker 读取）。
 - 迁移现有资料：退出应用，把仓库 `backend/data/` 的内容复制到上述 `data/` 目录。
-- 退出时壳会调用带一次性令牌的 `/api/internal/shutdown`，等待 API 停止后再结束 Worker；端口固定 8000。
+- 退出时壳会调用带一次性令牌的 `/api/internal/shutdown`，等待 API 停止后再结束 Worker（Unix 进程组超时升级 `SIGKILL`）；端口固定 8000。
 - 图标源文件是 `src-tauri/icons/recite.svg`；改图后运行 `node src-tauri/icons/build.mjs`（需要 `rsvg-convert`）重新生成全部平台图标，再 `./desktop.sh build`。
 - 构建产物未签名；macOS 首次打开可右键「打开」，Windows 会经过 SmartScreen 提示。
-- Windows 构建需要在本机安装 Rust、Node 与 uv，然后在仓库根目录执行同样的 `./desktop.sh build`（Git Bash 可用）。
+- Windows 构建脚本与壳代码已做兼容（需本机安装 Rust、`cargo-tauri`、Node 与 uv，可在 Git Bash 中执行 `./desktop.sh build`），但尚未在真实 Windows 机器上实测验证。
 
 ## 环境要求
 
-- macOS / Linux（Windows 建议 WSL）；Node.js 24。
+- Web 模式：macOS / Linux（Windows 建议 WSL）；Node.js 24。
+- 桌面构建：macOS 14+（Apple Silicon）或原生 Windows；需额外安装 Rust 与 `cargo-tauri`。
 - uv（`brew install uv`）。后端 Python 由 uv 管理，首次 `uv sync` 会准备 3.14 解释器。
 - 首次解析 PDF 时 Docling 会下载版面模型（约 0.6 GB）到 `~/.cache/huggingface`，随后离线可用。
 
@@ -314,7 +328,7 @@ macOS 上可以打成独立窗口的应用，不再依赖浏览器标签页：
 ```bash
 cd backend && uv sync          # API + 开发依赖 + Worker（Docling）
 cd ../frontend && npm install
-cp backend/.env.example backend/.env   # 可选
+cd .. && cp backend/.env.example backend/.env   # 可选
 ```
 
 只想要快速文本层解析、不装 Docling 时：
@@ -327,9 +341,9 @@ echo "PDF_PARSER=pymupdf" >> .env
 ## 启动
 
 ```bash
-./start.sh                # 构建前端，API 与 Worker 一起启动
-PORT=8001 ./start.sh      # 自定义端口
-./dev.sh                  # Vite 5173 + FastAPI 8000 + Worker
+./start.sh                                        # 构建前端，API 与 Worker 一起启动
+PORT=8001 READER_URL=http://127.0.0.1:8001 ./start.sh  # 自定义端口（同步 READER_URL 以保持导出/MCP 链接正确）
+./dev.sh                                          # Vite 5173 + FastAPI 8000 + Worker
 ```
 
 `./start.sh` 是最终入口：只开 API 而不开 Worker 时，上传的资料会一直停在「排队中」，页面顶部会给出提示。
@@ -337,11 +351,11 @@ PORT=8001 ./start.sh      # 自定义端口
 ## 后台能力自检
 
 ```bash
-./doctor.sh            # 打印上下文检索 / 重排 / 双人播客 / ffmpeg 的生效状态
+./doctor.sh            # 打印上下文检索 / 重排 / 双人播客 / ffmpeg 与本地桥接（Zotero / Obsidian / AnkiConnect）状态
 ./doctor.sh --strict   # 任一后台能力处于回退态时返回非零，适合上线前检查
 ```
 
-它只读取与 API / Worker 相同的 `backend/.env` 和进程环境，不启动服务、不调用模型、不写数据库。输出会明确区分「已启用」「回退（未开启）」「配置不一致」：例如 `CONTEXTUAL_RETRIEVAL=1` 但缺少 `OPENAI_*`、只配了 `RERANK_BASE_URL` 没配 `RERANK_MODEL`、或配了 `TTS_MODEL` 但本机缺 `ffmpeg`，都会以非零退出并说明原因。前端「API 设置」不影响这些后台能力。
+它读取与 API / Worker 相同的 `.env` 与进程环境（若 `app.db` 已存在，还会只读查询 Zotero 自动导入开关状态），不启动服务、不调用模型、不写数据库。输出会明确区分「已启用」「回退（未开启）」「配置不一致」：例如 `CONTEXTUAL_RETRIEVAL=1` 但缺少 `OPENAI_*`、只配了 `RERANK_BASE_URL` 没配 `RERANK_MODEL`、配了 `TTS_MODEL` 但缺 `ffmpeg`，或 `OBSIDIAN_EXPORT_DIR` / `READER_URL` / Zotero / AnkiConnect 配置无效，都会以非零退出并说明原因。前端「API 设置」不影响这些后台能力。
 
 ## 配置模型
 
@@ -405,24 +419,28 @@ DOCLING_TIMEOUT_SECONDS=1800
 WORKER_POLL_SECONDS=0.5
 WORKER_JOBS_PER_CHILD=10
 JOB_TIMEOUT_SECONDS=1800
+WORKER_LOG_LEVEL=INFO
 
-# 可选：数据目录（默认 backend/data）
+# 可选：数据目录与阅读器回环地址（完整 bridge / OCR 变量见 backend/.env.example）
 READER_DATA_DIR=
+READER_URL=http://127.0.0.1:8000
 ```
 
 ## 数据与存储
 
 ```text
-backend/data/                    # 可整体删除重建（会连原始文件一起删除）
-├── app.db                       # SQLite：文档、分块、标注、任务、导师会话、卡片、复习日志
+backend/data/                    # 含用户学习数据，不提交 Git；清理前请先备份
+├── app.db                       # SQLite（真相源）：文档、分块、标注、任务、导师会话、卡片、牌组、复习日志、白板、播客脚本、设置
 ├── docs/<doc_id>/source.pdf|source.epub
-└── lancedb/                     # 检索索引，可由 app.db 重建
+├── lancedb/                     # 检索索引（可删除，启动时自动从 app.db 重建）
+└── podcasts/                    # 生成的播客 MP3（可重建产物）
 ```
 
+- **不要把 `app.db` 当临时缓存**：标注、卡片、FSRS 复习日志、白板、播客脚本与设置全部只在 `app.db` 中。换机或清库前请先用「复习 → 统计 → 下载完整备份」导出。
 - 分块字段保持 `id`、`doc_id`、`doc_name`、`page`、`text`、`bboxes`；EPUB 分块额外带 `cfi` 与 `heading`。
 - 0.1 版的 `meta.json` / `chunks.json` 目录会在启动时自动导入一次；旧文件原样保留，不原地改写。
 - 0.3 的导师会话、卡片、牌组与复习日志通过 SQLite 版本迁移自动建表，已有资料与标注不受影响。
-- 从 0.1 升级：直接启动即可自动导入。想彻底重来时，停服务后删除 `backend/data/app.db*`、`backend/data/lancedb/` 与 `backend/data/docs/*`，重新上传。
+- 只想重建检索索引时，停服务后仅删除 `backend/data/lancedb/` 再启动即可；若确实要彻底清空重来（会丢失全部学习记录，请先备份），停服务后删除 `backend/data/app.db*`、`backend/data/lancedb/`、`backend/data/podcasts/` 与 `backend/data/docs/*`（保留 `.gitkeep`）。
 
 ## API
 
@@ -512,10 +530,11 @@ data: {"type":"done"}
 
 ## 安全说明
 
-- 生产页面由 FastAPI 下发内容安全策略：`script-src 'self'`，`connect-src 'self'`，`frame-src 'self' blob:`，`object-src 'none'`。
-- EPUB 内容在 foliate-js 的同源沙箱 iframe 中渲染。该库明确要求配合 CSP 使用；浏览器测试已验证含恶意脚本的 EPUB 无法执行脚本、无法访问父页面、无法外发 `localStorage`。
+- 生产页面（含 `/` 与 `/index.html`）由 FastAPI 下发内容安全策略与 `X-Frame-Options: DENY`：`script-src 'self' 'wasm-unsafe-eval'`，`connect-src 'self'`，`frame-src 'self' blob:`，`frame-ancestors 'none'`，`object-src 'none'`。
+- EPUB 内容在 foliate-js 的同源沙箱 iframe（`allow-same-origin allow-scripts`）中渲染。该库明确要求配合严格 CSP 使用；浏览器测试已验证含恶意脚本的 EPUB 无法执行脚本、无法访问父页面、无法外发 `localStorage`。
+- `/api/*` 拒绝非本机 `Origin` 的跨站请求；请求自定义外部 `base_url` 时不会继承后端 `.env` 的 `OPENAI_API_KEY`。
 - 服务只监听 `127.0.0.1`，单用户本地使用，没有登录与传输加密；请勿直接暴露到公网。
-- API Key 保存在浏览器 `localStorage`，不写入后端。
+- 浏览器「API 设置」的 API Key 保存在浏览器 `localStorage`，不写入后端数据库或日志。
 
 ## 自检
 
@@ -547,7 +566,7 @@ cd backend && uv run python scripts/eval_retrieval.py --mode both  # 本地离�
 - 学习统计是全库口径；复习队列与准备度跟随所选牌组。删除牌组前必须先移走或删除其中的卡片。
 - MCP Server 没有鉴权，只适合本机使用；stdio 被协议占用，服务端日志必须走 stderr，不能 print 到 stdout。
 - APKG 只含卡片文本：换行转成 `<br>`、HTML 已转义；不含图片、LaTeX 与 FSRS 调度状态，Anki 侧会按新卡和自己的调度器处理。
-- 复习调度目前使用 FSRS 默认参数；积累 1,000 条复习记录后再接个性化参数优化器与统计看板（Phase 4）。
+- 复习调度目前使用 FSRS 默认参数（统计看板已在「复习 → 统计」提供）；积累 1,000 条复习记录后再按需接入个性化 FSRS 参数优化器。
 - 扫描版 PDF 仍走 `tools/ocr` 离线预处理，不进入主服务依赖。
 - 依赖模型服务的功能（问答、图表修复、向量化）在未配置模型时不可用；全文检索与阅读不受影响。
 

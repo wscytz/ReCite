@@ -31,7 +31,7 @@ cd backend && uv run python -m app.mcp_server
 cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
-- 桌面壳：`./desktop.sh dev` 调试、`./desktop.sh build` 构建 `.app/.dmg`；产物在 `src-tauri/target/release/bundle/macos/`。壳只负责运行时、API/Worker 生命周期与窗口，不承载业务逻辑。
+- 桌面壳：`./desktop.sh dev` 调试、`./desktop.sh build` 构建 `.app/.dmg`（需本机安装 Rust、`cargo-tauri`、Node 与 uv；产物在 `src-tauri/target/release/bundle/macos/`）。壳只负责受管 `uv` 运行时、`READER_DATA_DIR`/`READER_ENV_FILE`、API/Worker 生命周期与窗口，不承载业务逻辑。
 
 - 依赖由 uv 管理：`backend/pyproject.toml` + `backend/uv.lock` 是真相源。API 运行时依赖与 Worker 依赖（`worker` 组，含 Docling）分组声明。
 - 数据目录 `backend/data/`，全部**不提交 Git**：
@@ -76,7 +76,7 @@ citations → delta* → (error?) → done
 - 文本增量使用 `delta`；失败时可以在已输出内容后发 `error`；最后仍必须发 `done`。
 - 禁止改变事件顺序、字段名或把引用映射拆成另一个接口；前端流解析器和 [c1] 角标依赖这个协议。
 - 请求使用 `doc_ids` 表示勾选范围；`doc_id` 仅保留单资料兼容。Snip 使用可选字段 `image_base64`、`page`、`page_text`、`snip_doc_id`。
-- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。没有真实 Key（`local` / `ollama` 等占位值不算）也没有非默认 Base URL 时，必须在检索之前直接返回「未配置模型」，禁止用占位 Key 默认调用云端。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
+- 模型配置可以来自请求体、`X-Base-URL`/`X-API-Key`/`X-Model` 或后端 `.env`，优先级为请求体 → 请求头 → `.env`。若请求显式指定了与后端 `.env` 不同的 `base_url`，**禁止**把后端 `.env` 的 `OPENAI_API_KEY` 继承给该外部地址。没有真实 Key（`local` / `ollama` 等占位值不算）也没有非默认 Base URL 时，必须在检索之前直接返回「未配置模型」，禁止用占位 Key 默认调用云端。不要记录 API Key，不要把 Key 写进数据库或任务载荷。
 - `POST /api/documents` 使用 multipart `file` + `kind`；`kind` 的取值和持久化字段不要改名。上传接口只落盘并入队，立即返回 `status: "queued"` 的元数据，不同步解析。
 
 ### 4. 任务队列与 Worker
@@ -99,7 +99,7 @@ citations → delta* → (error?) → done
 
 ### 6. PDF / EPUB 渲染与离线资源
 
-- `pdfjs-dist` worker 必须通过 Vite 从本地包导入（`pdf.worker.min.mjs?url`）；**禁止 CDN**。EPUB 使用 foliate-js，内容必须留在它自带的沙箱 iframe 里，**禁止**同时开启 `allow-scripts` 与 `allow-same-origin`。
+- `pdfjs-dist` worker 必须通过 Vite 从本地包导入（`pdf.worker.min.mjs?url`）；**禁止 CDN**。EPUB 使用 foliate-js 渲染：该库因 WebKit 事件缺陷在内部 iframe 中同时设置 `allow-same-origin` 与 `allow-scripts`，因此 FastAPI 必须在 `/`、`/index.html` 及所有 SPA 回退入口下发严格 CSP（`script-src 'self' 'wasm-unsafe-eval'`、`connect-src 'self'`、`frame-ancestors 'none'`）与 `X-Frame-Options: DENY`，阻止书本脚本执行与外联。`/api/*` 拒绝非本机 `Origin`。
 - 扫描版 OCR 是 `tools/ocr/` 下的**可选离线工具**；禁止把 PaddleOCR/PaddlePaddle 导入 FastAPI 运行时或写入主依赖。OCR 产物是普通可检索 PDF，公式仍走 Snip。
 - CMap、标准字体、WASM、ICC 资源由 `frontend/scripts/copy-pdf-assets.mjs` 复制到 `frontend/public/pdfjs/`，运行时只走本地静态服务。
 - 页面以 `<canvas>` 渲染，高亮层用归一化百分比叠加；缩放后 overlay 必须与 canvas 同步，不能出现坐标漂移。
@@ -187,7 +187,7 @@ citations → delta* → (error?) → done
 
 ### 12. MCP Server
 
-- `app/mcp_server.py` 通过 stdio 暴露本地资料库；只读同一份 SQLite，不调用模型、不发网络请求，也不改写检索索引。
+- `app/mcp_server.py` 通过 stdio 暴露本地资料库；只读同一份 SQLite，不调用模型、不发网络请求（`search_library` 固定 `local_only=True`，跳过外部 embedding 与 rerank），也不改写检索索引。
 - 工具名与参数是外部客户端契约：`search_library`、`list_documents`、`get_chunk`、`get_document_text`、`list_cards`、`create_card`、`get_weak_cards`、`get_review_summary`。改签名要同步 README 的配置示例。
 - `create_card` 只能创建 `pending` 卡片，**禁止**直接启用或写复习日志；其余工具只读。
 - MCP 服务不得导入 `app.main`、Docling 或任何 Worker 重型依赖；不得输出 API Key、`.env` 内容或绝对路径以外的私密信息。
@@ -229,7 +229,7 @@ citations → delta* → (error?) → done
 - 音频写到 `backend/data/podcasts/<podcast_id>.mp3`，属于可重建产物；`app.db` 里的脚本与时间轴随备份保存，音频不强制进备份。删除播客必须同时删除音频文件。
 - 播客接口只读写 `podcasts` 与音频文件；不得读写检索索引、文档状态、卡片或复习日志，也不得在读取时调用模型。
 
-### 16. Phase 4 外部桥接边界（实施前约定）
+### 16. Phase 4 外部桥接边界
 
 - Zotero 只走本机 `127.0.0.1:23119` 的本地 API，不引入远程 API Key。附件必须同时兼容 `imported_file`、`imported_url`（浏览器保存副本）与 `linked_file`：**禁止**假定文件在 `storage/<attachmentKey>/`。
 - `linked_file` 的路径解析必须读取 Zotero 的链接附件基础目录配置，并处理 `attachments:` 相对前缀；解析后的真实路径必须落在允许的根目录内，越界或缺失时给出可读错误，**禁止**静默复制、移动或改写 Zotero 文件。
@@ -237,8 +237,8 @@ citations → delta* → (error?) → done
 - Obsidian 只做隔离导出：唯一可写目录是 `OBSIDIAN_EXPORT_DIR`（必须是已存在的绝对路径；未配置即禁用，接口返回可读原因，按钮隐藏），**禁止**扫描、索引、读取或修改该目录之外的任何 Vault 文件；完整 Vault 桥接需另行授权。
 - 每份资料只写 `jsr-<doc_id>.md`（doc id 必须通过 `store.is_valid_doc_id`）；内容每次从 SQLite 重建，重复导出按 ID 覆盖同一文件，不产生第二个文件。临时文件写在同一目录并原子替换，失败必须清理。
 - 覆盖前必须拒绝符号链接；已存在的目标文件必须带 `jsr_generated: true` 标记，否则保留原文件并返回可读冲突，**禁止**覆盖手写笔记。
-- 导出的 Markdown 必须带 YAML Frontmatter（至少 `jsr_doc_id`、`jsr_reader_url`、`jsr_generated`）与回跳链接；用户文字一律走 `app/markdown.py` 的转义，不得让备注变成 HTML 或 Markdown 结构。修改或删除既有笔记仍禁止。
-- Anki 先复用现有 APKG 导出验证复习手感；只有出现高频双向同步需求后才接 AnkiConnect（`8765`），且只执行用户明确触发的操作，不做后台自动同步。
+- 导出的 Markdown 必须带 YAML Frontmatter（至少 `jsr_doc_id`、`jsr_reader_url`、`jsr_generated`）与回跳链接；用户文字（含备注、标签、牌组名）一律走 `app/markdown.py` 的转义，不得让备注变成 HTML 或 Markdown 结构。修改或删除既有笔记仍禁止。
+- Anki 同时支持离线 `.apkg` 导出与可选的 AnkiConnect（`127.0.0.1:8765`）手动推卡；AnkiConnect 只在用户显式点击时执行，不做后台自动同步，不改写本地 FSRS 日志，按 `jsr::card::<card_id>` 标签幂等更新。
 - 所有桥接都是加法：Zotero / Obsidian / Anki 未启动或未配置时，阅读、检索、复习、白板与播客必须照常可用。
 - Zotero「新存文献自动导入」默认关闭，只能由用户在对话框里显式打开；开关、基线与失败记录存 SQLite `settings`（`zotero.auto_import.*`）。开启时先把当前库的附件 key 记为基线，之后**只导入基线之外、且添加或修改时间不早于开启时刻**的附件；在阅读器里删除自动导入的资料后不得重新导入。手动导入与自动导入共用 `zotero_sync.import_attachment` 一条路径与一把锁，按 `attachmentKey` 幂等。
 - 自动导入的后台循环只在 API 进程的 lifespan 里运行，未开启时不得扫描网络或写库；Zotero 未运行时静默跳过并把原因写入状态，不得抛错或重试风暴。单轮最多导入 3 篇，解析照常走 `jobs` + Worker，**禁止**在 API 进程里解析。每 10 分钟强制全量扫描一次，用于兜底分页提前停止可能漏掉的条目；全量扫描不得越过「不早于开启时刻」这条线。
@@ -254,7 +254,7 @@ citations → delta* → (error?) → done
   4. 刷新浏览器，确认已上传资料列表和 API 设置仍在；
   5. 涉及 Snip/多资料/复制/图表/EPUB 时，再走对应路径。
 - 单文件过大或 AI 频繁改错时，单独开“纯重构”任务，明确禁止新增功能。
-- 数据 schema 变更走 `app.db.py` 里的版本迁移；旧 JSON 只导入不迁移改写。不能静默破坏已有资料。
+- 数据 schema 变更走 `backend/app/db.py` 里的版本迁移；旧 JSON 只导入不迁移改写。不能静默破坏已有资料。
 - 新增依赖必须更新锁文件并通过离线/本地资源检查；不要新增 CDN、Docker、独立数据库服务或服务端会话存储。
 - 不提交 `backend/data/`、`.env`、`node_modules/`、`dist/`、缓存、`__pycache__`、测试临时文件。
 - 保持冷启动即可用：`./start.sh` 是最终入口；不要让测试或开发进程成为运行前提。

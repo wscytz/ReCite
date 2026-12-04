@@ -1,7 +1,7 @@
 {
   "name": "justasimple-reader-frontend",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.3",
   "type": "module",
   "scripts": {
     "copy-pdf-assets": "node scripts/copy-pdf-assets.mjs",
